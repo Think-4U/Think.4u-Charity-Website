@@ -2455,6 +2455,7 @@ def sitemap_xml():
         {"loc": f"{site_url}/programs", "changefreq": "daily", "priority": "0.9"},
         {"loc": f"{site_url}/entrepreneurship", "changefreq": "weekly", "priority": "0.9"},
         {"loc": f"{site_url}/campus-ambassadors", "changefreq": "weekly", "priority": "0.9"},
+        {"loc": f"{site_url}/ecovision", "changefreq": "weekly", "priority": "0.9"},
         {"loc": f"{site_url}/partners", "changefreq": "weekly", "priority": "0.9"},
         {"loc": f"{site_url}/events", "changefreq": "daily", "priority": "0.9"},
         {"loc": f"{site_url}/previous-events", "changefreq": "daily", "priority": "0.9"},
@@ -2555,6 +2556,14 @@ def entrepreneurship():
 def campus_ambassadors():
     """Campus Ambassador Programme: Be the Voice. Lead the Change."""
     return render_template("campus_ambassadors.html")
+
+
+@app.route("/ecovision")
+@app.route("/eco-vision")
+@app.route("/programs/ecovision")
+def ecovision():
+    """EcoVision 4U: tree plantation, environmental awareness and sustainable development."""
+    return render_template("ecovision.html")
 
 
 @app.route("/partners", methods=["GET", "POST"])

@@ -73,6 +73,9 @@
                 <a href="{{ url_for('campus_ambassadors') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/20 backdrop-blur-sm transition">
                     <i data-lucide="graduation-cap" class="w-5 h-5"></i> Campus Ambassadors
                 </a>
+                <a href="{{ url_for('ecovision') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-lime-400/90 hover:bg-lime-300 text-[#0c3418] font-bold shadow-lg transition">
+                    <i data-lucide="leaf" class="w-5 h-5"></i> EcoVision 4U
+                </a>
                 <a href="{{ url_for('partners') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/20 backdrop-blur-sm transition">
                     <i data-lucide="handshake" class="w-5 h-5"></i> Our Partners
                 </a>
@@ -91,6 +94,9 @@
             </a>
             <a href="{{ url_for('campus_ambassadors') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
                 <i data-lucide="graduation-cap" class="w-4 h-4 text-amber-700"></i> Campus Ambassadors
+            </a>
+            <a href="{{ url_for('ecovision') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-emerald-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="leaf" class="w-4 h-4 text-emerald-700"></i> EcoVision 4U
             </a>
             <a href="{{ url_for('partners') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
                 <i data-lucide="handshake" class="w-4 h-4 text-amber-700"></i> Our Partners
@@ -160,6 +166,42 @@
                         <span>Partner With Us</span>
                         <i data-lucide="arrow-right" class="w-4 h-4"></i>
                     </a>
+                </div>
+            </div>
+        </section>
+
+        <!-- 1b. FLAGSHIP SPOTLIGHT: ECOVISION 4U -->
+        <section class="card-surface overflow-hidden">
+            <div class="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+                <div class="lg:col-span-7 p-8 sm:p-10 flex flex-col justify-center space-y-4">
+                    <span class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-900 border border-emerald-300 self-start">
+                        <i data-lucide="leaf" class="w-3.5 h-3.5"></i> New Initiative &bull; Green Today&hellip; Better Tomorrow!
+                    </span>
+                    <h2 class="text-3xl sm:text-4xl font-black text-slate-900 leading-tight">
+                        EcoVision <span class="text-emerald-700">4U</span>
+                    </h2>
+                    <p class="text-lg font-semibold text-emerald-800">Building a Sustainable World Together.</p>
+                    <p class="text-slate-700 text-sm sm:text-base leading-relaxed">
+                        Tree plantation drives, environmental awareness campaigns, the Adopt a Sapling programme, green lifestyles, community participation in nature conservation and sustainable development &mdash; a greener planet begins with a small step towards nature.
+                    </p>
+                    <div class="flex flex-wrap gap-2 pt-1">
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-[11px] font-bold">Tree Plantation</span>
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-[11px] font-bold">Awareness Campaigns</span>
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-[11px] font-bold">Adopt a Sapling</span>
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-[11px] font-bold">Green Lifestyles</span>
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-[11px] font-bold">Sustainable Development</span>
+                    </div>
+                    <div class="pt-3 flex flex-wrap gap-3">
+                        <a href="{{ url_for('ecovision') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold shadow-md transition">
+                            <i data-lucide="sprout" class="w-5 h-5"></i> Explore EcoVision 4U
+                        </a>
+                        <a href="{{ url_for('volunteer') }}" class="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white hover:bg-emerald-50 text-emerald-900 font-bold border border-emerald-300 transition">
+                            <i data-lucide="users" class="w-5 h-5"></i> Join a Green Drive
+                        </a>
+                    </div>
+                </div>
+                <div class="lg:col-span-5 relative min-h-[260px] bg-emerald-900/5">
+                    <img src="{{ url_for('static', filename='images/programs/ecovision4u.jpg') }}" alt="EcoVision 4U poster - tree plantation and environmental initiative by Think.4U Charitable Trust" class="absolute inset-0 w-full h-full object-cover">
                 </div>
             </div>
         </section>
@@ -237,17 +279,19 @@
                     <span class="inline-block text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-md">Advocate Network Pool</span>
                 </div>
 
-                <!-- 6. Green Future Initiative -->
-                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-amber-400 transition space-y-3">
+                <!-- 6. EcoVision 4U (Green Future Initiative) -->
+                <a href="{{ url_for('ecovision') }}" class="block p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-emerald-400 hover:shadow-md transition space-y-3 group">
                     <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
                         <i data-lucide="trees" class="w-5 h-5"></i>
                     </div>
-                    <h4 class="font-bold text-slate-900 text-base">Green Future Initiative</h4>
+                    <h4 class="font-bold text-slate-900 text-base group-hover:text-emerald-800 transition">EcoVision 4U &mdash; Green Future Initiative</h4>
                     <p class="text-xs text-slate-600 leading-relaxed">
-                        Planting 2,000+ saplings in schools and public spaces. Fostering environmental awareness, water conservation, and clean community practices.
+                        Tree plantation drives, environmental awareness, Adopt a Sapling and green lifestyles. Planting saplings in schools and public spaces with long-term care.
                     </p>
-                    <span class="inline-block text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md">2,000+ Saplings Plantation</span>
-                </div>
+                    <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md">
+                        Explore EcoVision 4U <i data-lucide="arrow-right" class="w-3 h-3"></i>
+                    </span>
+                </a>
 
                 <!-- 7. Digital Minds Project -->
                 <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-amber-400 transition space-y-3">

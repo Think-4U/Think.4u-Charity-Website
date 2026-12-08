@@ -2296,7 +2296,7 @@ def set_security_headers(response):
         f"connect-src 'self' https://ipapi.co https://unpkg.com https://cdn.jsdelivr.net https://*.google.com https://accounts.google.com https://oauth2.googleapis.com https://vitals.vercel-insights.com {challenge_src} {jitsi_src} {payment_src}; "
         f"frame-src 'self' https://accounts.google.com https://www.google.com https://maps.google.com https://*.google.com {challenge_src} {jitsi_src} {payment_src}; "
         "base-uri 'self'; "
-        "form-action 'self' https://accounts.google.com; "
+        "form-action 'self' https://accounts.google.com https://api.cashfree.com https://sandbox.cashfree.com; "
         "object-src 'none'"
     )
     if current_user.is_authenticated and not request.path.startswith("/static/"):

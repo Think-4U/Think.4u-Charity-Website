@@ -2989,8 +2989,8 @@ def create_order():
     gateway_name = clean_text(data.get("gateway", "cashfree"), 20).lower()
     amount_paise = int(data.get("amount", 0))
 
-    if amount_paise < 1000:
-        return jsonify({"error": "Minimum donation amount is Rs 10 (1000 paise)."}), 400
+    if amount_paise < 100:
+        return jsonify({"error": "Minimum donation amount is Rs 1 (100 paise)."}), 400
 
     donor = {
         "name": clean_text(data.get("name", "Donor"), 100),

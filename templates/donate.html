@@ -71,7 +71,7 @@
             <button type="button" onclick="setAmount(5000)" class="amount-btn">Rs 5000</button>
           </div>
           <label for="amount" class="block text-sm font-semibold text-slate-700 mb-2">Custom Amount (Rs)</label>
-          <input id="amount" type="number" min="10" value="{{ amount_display or '' }}" placeholder="Minimum Rs 10"
+          <input id="amount" type="number" min="1" value="{{ amount_display or '' }}" placeholder="Minimum Rs 1"
             class="w-full p-3 rounded-lg border-2 border-stone-200 text-base sm:text-lg focus:outline-none focus:border-amber-700">
         </div>
 
@@ -282,7 +282,7 @@
     //   if (!data.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) return "Please enter a valid email address.";
     // }
     if (channel !== 'phone' && (!data.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email))) return "Please enter a valid email address.";
-    if (!Number.isFinite(data.amount) || data.amount < 1000) return "Minimum donation is Rs 10.";
+    if (!Number.isFinite(data.amount) || data.amount < 100) return "Minimum donation is Rs 1.";
     const consentBox = document.getElementById("donation_legal_consent");
     if (consentBox && !consentBox.checked) {
       return "Please read and confirm agreement to our Terms, Privacy Policy, and 80G/FCRA donation disclosures.";

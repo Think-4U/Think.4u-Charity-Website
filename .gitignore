@@ -36,3 +36,10 @@ node_modules/
 # Secrets / env import files
 vercel.env
 *.env
+.claude/skills/
+.cursor/cashfree-skills/
+.opencode/skills/cashfree-skills/
+.github/skills/cashfree-skills/
+.gemini/skills/cashfree-skills/
+.agent/skills/cashfree-skills/
+.agents/skills/cashfree-skills/

@@ -1,0 +1,240 @@
+{% extends "base.html" %}
+{% block title %}Mission Hunger - Food &amp; Drinking Water Distribution | Think.4U Charitable Trust{% endblock %}
+{% block meta_description %}Mission Hunger by Think.4U Charitable Trust: food and drinking-water distribution, volunteer participation, and support for underprivileged communities. Because no one should go hungry.{% endblock %}
+
+{% block extra_css %}
+<style>
+    .program-hero {
+        background: linear-gradient(135deg, #071a4a 0%, #0d2a6b 50%, #12408f 100%);
+        color: white;
+        position: relative;
+        overflow: hidden;
+    }
+    .program-hero::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 80% 20%, rgba(132, 204, 22, 0.22), transparent 50%);
+        pointer-events: none;
+    }
+    .card-surface {
+        background: #ffffff;
+        border: 1px solid rgba(75, 38, 24, 0.1);
+        border-radius: 1.25rem;
+        box-shadow: 0 8px 24px rgba(53, 28, 18, 0.05);
+        transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .card-surface:hover {
+        transform: translateY(-4px);
+        box-shadow: 0 16px 36px rgba(53, 28, 18, 0.1);
+        border-color: rgba(213, 141, 75, 0.4);
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="bg-[#fcf8f3] min-h-screen text-[#24120b]">
+
+    <!-- HERO SECTION -->
+    <section class="program-hero py-16 sm:py-20 px-4 text-center">
+        <div class="max-w-5xl mx-auto relative z-10">
+            <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider bg-lime-400/15 text-lime-200 border border-lime-300/30 mb-4">
+                <i data-lucide="utensils" class="w-4 h-4"></i> Think.4U Charitable Trust Presents &bull; Because No One Should Go Hungry&hellip;
+            </span>
+            <h1 class="text-4xl sm:text-6xl font-black tracking-tight text-white mb-4">
+                Mission <span class="text-lime-300">Hunger</span>
+            </h1>
+            <p class="text-xl sm:text-2xl font-semibold text-lime-200/95 italic mb-4">
+                &ldquo;Because No One Should Go Hungry.&rdquo;
+            </p>
+            <p class="max-w-3xl mx-auto text-base sm:text-lg text-white/85 leading-relaxed">
+                The poster highlights the Trust&rsquo;s food and drinking-water distribution activities, volunteer participation, and commitment to supporting underprivileged communities.
+            </p>
+
+            <div class="flex flex-wrap justify-center gap-4 mt-8">
+                <a href="#join" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-lime-400 hover:bg-lime-300 text-[#071a4a] font-black shadow-lg transition">
+                    <i data-lucide="hand-heart" class="w-5 h-5"></i> Support a Food Drive
+                </a>
+                <a href="{{ url_for('volunteer') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/20 backdrop-blur-sm transition">
+                    <i data-lucide="users" class="w-5 h-5"></i> Become a Volunteer
+                </a>
+                <a href="{{ url_for('programs_overview') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/20 backdrop-blur-sm transition">
+                    <i data-lucide="layers" class="w-5 h-5"></i> All Programs
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- SUB NAVIGATION PILL BAR -->
+    <section class="sticky top-[78px] z-40 bg-[#f4eadf]/95 backdrop-blur-md border-y border-[#e2cdb9] shadow-sm py-3 px-4">
+        <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-center gap-2 sm:gap-4 text-xs sm:text-sm font-semibold">
+            <a href="{{ url_for('programs_overview') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="layers" class="w-4 h-4 text-amber-700"></i> All Programs
+            </a>
+            <a href="{{ url_for('entrepreneurship') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="lightbulb" class="w-4 h-4 text-amber-700"></i> Entrepreneurship Mission
+            </a>
+            <a href="{{ url_for('campus_ambassadors') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="graduation-cap" class="w-4 h-4 text-amber-700"></i> Campus Ambassadors
+            </a>
+            <a href="{{ url_for('ecovision') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-emerald-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="leaf" class="w-4 h-4 text-emerald-700"></i> EcoVision 4U
+            </a>
+            <a href="{{ url_for('mission_hunger') }}" class="px-4 py-2 rounded-xl bg-blue-900 text-white shadow-sm flex items-center gap-1.5 font-bold">
+                <i data-lucide="utensils" class="w-4 h-4"></i> Mission Hunger
+            </a>
+        </div>
+    </section>
+
+    <!-- MAIN CONTENT CONTAINER -->
+    <div class="max-w-6xl mx-auto px-4 py-12 sm:py-16 space-y-16">
+
+        <!-- 1. MISSION + POSTER -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div class="lg:col-span-7 space-y-5">
+                <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-blue-100 text-blue-900 border border-blue-300">
+                    <i data-lucide="target" class="w-3.5 h-3.5"></i> Our Mission
+                </div>
+                <h2 class="text-3xl sm:text-4xl font-black text-slate-900 leading-tight">
+                    Reaching the Underprivileged with Nutritious Food and Clean Water
+                </h2>
+                <div class="p-6 rounded-2xl bg-gradient-to-r from-blue-500/10 via-blue-500/5 to-transparent border-l-4 border-blue-800">
+                    <h3 class="text-lg font-bold text-slate-900 mb-2">Our Mission</h3>
+                    <p class="text-slate-700 leading-relaxed italic">
+                        &ldquo;To create a compassionate community where no one goes hungry.&rdquo;
+                    </p>
+                </div>
+                <p class="text-slate-700 leading-relaxed">
+                    <strong>Mission Hunger</strong> is a compassionate initiative by Think.4U Charitable Trust to reach out to the underprivileged, providing nutritious food and clean water to those in need.
+                </p>
+                <p class="text-slate-700 leading-relaxed">
+                    Through food and drinking-water distribution activities, the Trust works alongside dedicated volunteers to support underprivileged communities. Every meal shared and every bottle of clean water handed over is a simple act of care for a person in need.
+                </p>
+                <p class="text-slate-700 leading-relaxed">
+                    <strong>Small actions create big change.</strong> Together, we can build a hunger-free, kind and healthy society.
+                </p>
+
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
+                    <div class="p-3 bg-white rounded-xl border border-stone-200 text-center shadow-sm">
+                        <span class="block text-xl font-black text-blue-900">Nutritious</span>
+                        <span class="text-xs text-slate-600 font-semibold">Food</span>
+                    </div>
+                    <div class="p-3 bg-white rounded-xl border border-stone-200 text-center shadow-sm">
+                        <span class="block text-xl font-black text-blue-900">Clean</span>
+                        <span class="text-xs text-slate-600 font-semibold">Drinking Water</span>
+                    </div>
+                    <div class="p-3 bg-white rounded-xl border border-stone-200 text-center shadow-sm col-span-2 sm:col-span-1">
+                        <span class="block text-xl font-black text-emerald-700">Hope &amp; Care</span>
+                        <span class="text-xs text-slate-600 font-semibold">For All</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Poster Display -->
+            <div class="lg:col-span-5 flex justify-center">
+                <div class="relative max-w-md rounded-3xl overflow-hidden shadow-2xl border-2 border-blue-900/10 bg-white group">
+                    <img src="{{ url_for('static', filename='images/programs/mission_hunger.jpg') }}" alt="Mission Hunger - Because No One Should Go Hungry, a case study by Think.4U Charitable Trust" class="w-full h-auto object-cover group-hover:scale-[1.02] transition duration-500">
+                    <div class="p-4 bg-gradient-to-t from-black/90 via-black/70 to-transparent absolute bottom-0 inset-x-0 text-white text-center">
+                        <p class="text-xs uppercase tracking-widest font-bold text-lime-300">An Initiative by Think.4U Charitable Trust</p>
+                        <p class="text-sm font-semibold">Together for a Better Tomorrow</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. WHAT MISSION HUNGER DOES -->
+        <section class="card-surface p-8 sm:p-10">
+            <div class="text-center max-w-3xl mx-auto mb-10">
+                <span class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-blue-100 text-blue-900 border border-blue-300 mb-2">
+                    <i data-lucide="hand-heart" class="w-3.5 h-3.5"></i> About the Initiative
+                </span>
+                <h2 class="text-3xl font-black text-slate-900 mb-3">How Mission Hunger Reaches Out</h2>
+                <p class="text-slate-600 text-sm sm:text-base">
+                    Simple, direct action on the ground &mdash; food, clean drinking water, and the people who make it happen.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-blue-400 transition space-y-3">
+                    <div class="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-900 flex items-center justify-center">
+                        <i data-lucide="utensils" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Nutritious Food Distribution</h3>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        Meals are prepared or collected and distributed directly to underprivileged people in their own surroundings, so that no one in the community has to sleep hungry.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-blue-400 transition space-y-3">
+                    <div class="w-10 h-10 rounded-xl bg-cyan-500/15 text-cyan-800 flex items-center justify-center">
+                        <i data-lucide="droplets" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Clean Drinking Water</h3>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        Along with food, drinking water is handed to those in need. Clean water is one of the simplest and most important forms of support for people living in difficult conditions.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-blue-400 transition space-y-3">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
+                        <i data-lucide="users" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Volunteer Participation</h3>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        Volunteers drive Mission Hunger. Students, professionals and well-wishers give their time and effort on the ground, making each distribution drive possible.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-blue-400 transition space-y-3">
+                    <div class="w-10 h-10 rounded-xl bg-rose-500/15 text-rose-800 flex items-center justify-center">
+                        <i data-lucide="heart-handshake" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Support for Underprivileged Communities</h3>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        The Trust&rsquo;s commitment is to the underprivileged. Mission Hunger reaches out with compassion and respect, offering hope and care for all.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. IMPACT / QUOTE STRIP -->
+        <section class="p-8 sm:p-10 rounded-3xl bg-blue-950/95 text-white shadow-xl text-center space-y-4">
+            <i data-lucide="utensils" class="w-10 h-10 mx-auto text-lime-300"></i>
+            <p class="text-2xl sm:text-3xl font-black text-white">
+                Together, we can build a Hunger-Free, Kind and Healthy Society.
+            </p>
+            <p class="max-w-2xl mx-auto text-blue-50/90 text-sm sm:text-base leading-relaxed">
+                Nutritious Food &bull; Clean Drinking Water &bull; Hope &amp; Care for All &mdash; Because No One Should Go Hungry.
+            </p>
+        </section>
+
+        <!-- 4. JOIN THE MISSION -->
+        <section id="join" class="p-8 sm:p-12 rounded-3xl bg-gradient-to-br from-[#24120b] via-[#3a170b] to-[#24120b] text-white shadow-2xl relative overflow-hidden">
+            <div class="max-w-3xl mx-auto text-center space-y-5 relative z-10">
+                <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider bg-lime-400/20 text-lime-200 border border-lime-300/30">
+                    <i data-lucide="hand-heart" class="w-4 h-4"></i> Serve With Us
+                </span>
+                <h2 class="text-3xl sm:text-4xl font-black text-white">Join Mission Hunger</h2>
+                <p class="text-slate-200 text-base sm:text-lg leading-relaxed">
+                    Host a food or drinking-water distribution drive with us, volunteer on the ground, or support the initiative. Every helping hand adds a meal and a smile.
+                </p>
+                <div class="flex flex-wrap justify-center gap-4 pt-4">
+                    <a href="{{ url_for('contact') }}?subject=Mission+Hunger+Food+Drive+Inquiry" class="px-8 py-3.5 rounded-xl bg-lime-400 hover:bg-lime-300 text-[#071a4a] font-black shadow-lg transition flex items-center gap-2 text-base">
+                        <i data-lucide="send" class="w-5 h-5"></i> Host a Food Drive
+                    </a>
+                    <a href="{{ url_for('donate') }}" class="px-6 py-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold border border-white/30 transition flex items-center gap-2 text-base">
+                        <i data-lucide="heart" class="w-5 h-5"></i> Donate
+                    </a>
+                    <a href="{{ url_for('volunteer') }}" class="px-6 py-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold border border-white/30 transition flex items-center gap-2 text-base">
+                        <i data-lucide="users" class="w-5 h-5"></i> Volunteer for a Drive
+                    </a>
+                </div>
+                <p class="text-xs text-white/60 uppercase tracking-wider pt-2">
+                    An Initiative by Think.4U Charitable Trust &bull; Love in action, care with compassion.
+                </p>
+            </div>
+        </section>
+
+    </div>
+</div>
+{% endblock %}

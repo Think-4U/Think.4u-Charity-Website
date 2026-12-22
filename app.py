@@ -194,11 +194,11 @@ ENFORCE_HTTPS = os.getenv("ENFORCE_HTTPS", "false").lower() == "true"
 OTP_EXPIRY_SECONDS = int(os.getenv("OTP_EXPIRY_SECONDS", "600"))
 # ---------------------------------------------------------------------------
 # DONOR VERIFICATION TOGGLE
-# Email/SMS OTP verification is disabled: donations go straight to the payment
-# gateway. Set VERIFICATION_ENABLED=true to restore the OTP flows; the email
-# (Resend) and SMS implementations are retained intact below.
+# Email OTP verification is on by default: donors verify their email before
+# payment. Set VERIFICATION_ENABLED=false to turn it off. SMS verification is
+# disabled; the SMS implementation is retained intact below.
 # ---------------------------------------------------------------------------
-VERIFICATION_ENABLED = os.getenv("VERIFICATION_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+VERIFICATION_ENABLED = os.getenv("VERIFICATION_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
 LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
 LOGIN_BLOCK_SECONDS = int(os.getenv("LOGIN_BLOCK_SECONDS", "900"))
 RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))

@@ -2803,7 +2803,7 @@ def healthz():
 
 @app.route("/donate")
 def donate():
-    """Donation page – choose Cashfree, Razorpay, or QR/Bank Transfer."""
+    """Donation page – choose Cashfree or QR/Bank Transfer."""
     donation_context = {
         "purpose_type": request.args.get("purpose_type", "self"),
         "purpose_id": request.args.get("purpose_id", ""),
@@ -2993,7 +2993,7 @@ def donate_upi_verify():
 
 @app.route("/create-order", methods=["POST"])
 def create_order():
-    """Create a payment order using Cashfree or Razorpay."""
+    """Create a payment order using Cashfree."""
     data = request.get_json(silent=True) or {}
     gateway_name = clean_text(data.get("gateway", "cashfree"), 20).lower()
     amount_paise = int(data.get("amount", 0))
@@ -3016,9 +3016,8 @@ def create_order():
     # Choose gateway
     try:
         if gateway_name == "razorpay":
-            gw = RazorpayGateway()
-        else:
-            gw = CashfreeGateway()
+            return jsonify({"error": "Razorpay is no longer available. Please choose Cashfree or QR / Bank Transfer."}), 400
+        gw = CashfreeGateway()
 
         if not gw.is_configured():
             return jsonify({"error": f"{gw.gateway_name} is not configured. Please contact support."}), 503

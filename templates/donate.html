@@ -79,14 +79,7 @@
         <input id="purpose_id" type="hidden" value="{{ donation_context.purpose_id or '' }}">
         <input id="purpose_label" type="hidden" value="{{ donation_context.purpose_label or 'Self donation' }}">
 
-        <!-- Donor verification (email + SMS) is temporarily disabled: payments
-             proceed straight to the gateway. The original UI is kept below in a
-             False-guarded block so it can be restored by flipping it to True. -->
-        <div class="mb-5 p-4 rounded-xl border border-emerald-200 bg-emerald-50/70">
-          <p class="text-xs font-bold text-emerald-900 uppercase tracking-wider mb-1">No OTP verification required</p>
-          <p class="text-xs text-emerald-900/80 leading-relaxed">Email and SMS verification are temporarily disabled. Proceed directly to payment &mdash; your donation is confirmed by the payment gateway.</p>
-        </div>
-        {% if false %}
+        <!-- Donor verification: email OTP before payment. SMS verification stays off. -->
         <div class="mb-5 p-4 rounded-xl border border-amber-200 bg-amber-50/70">
           <p class="text-xs font-bold text-amber-900 uppercase tracking-wider mb-2">Quick Donor Verification:</p>
           <div class="grid grid-cols-1 gap-2.5">
@@ -105,7 +98,6 @@
             </label>
           </div>
         </div>
-        {% endif %}
 
         <div id="otp-panel" class="hidden mb-5 rounded-lg border border-amber-200 bg-amber-50 p-4">
           <p id="otp-panel-title" class="font-bold text-amber-900 mb-2">Enter Verification OTP</p>
@@ -160,8 +152,6 @@
           <div class="flex items-center space-x-4">
             <input type="radio" id="payCashfree" name="paymentMethod" value="cashfree" checked class="form-radio">
             <label for="payCashfree" class="text-sm text-amber-900">Pay via Cashfree</label>
-            <input type="radio" id="payRazorpay" name="paymentMethod" value="razorpay" class="form-radio">
-            <label for="payRazorpay" class="text-sm text-amber-900">Pay via Razorpay</label>
             <input type="radio" id="payQR" name="paymentMethod" value="qr" class="form-radio">
             <label for="payQR" class="text-sm text-amber-900">Pay via QR / Bank Transfer</label>
           </div>
@@ -198,7 +188,6 @@
 </section>
 
 <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script>
   const AUTHENTICATED = JSON.parse('{{ "true" if current_user.is_authenticated else "false" }}');
   let donationVerified = JSON.parse('{{ "true" if is_donation_verified else "false" }}');
@@ -344,13 +333,6 @@
   });
 
   async function ensureVerified(data) {
-    // ------------------------------------------------------------------
-    // VERIFICATION DISABLED (email + SMS): donations proceed straight to
-    // the payment gateway. The OTP flow below is retained intact; remove
-    // this early return to restore it.
-    // ------------------------------------------------------------------
-    return true;
-    // eslint-disable-next-line no-unreachable
     if (donationVerified || AUTHENTICATED) return true;
     if (!otpPanel.classList.contains("hidden")) {
       const otpVal = (document.getElementById("donation_otp").value || "").trim();
@@ -501,71 +483,9 @@
         return;
       }
 
-      // --- Razorpay Modal Flow ---
-      if (typeof Razorpay === "undefined") {
-        await window.showUiAlert("Secure payment failed to load. Please retry.", "error", "Payment Unavailable");
-        setButtonState(false, "Retry Payment");
-        return;
-      }
-
-      const rzp = new Razorpay({
-        key: order.key_id || "{{ razor_key }}",
-        amount: order.amount,
-        currency: "INR",
-        order_id: order.id || order.order_id,
-        name: "Think.4U",
-        description: data.purpose_label || "Donation",
-        timeout: RETRY_WINDOW_MINUTES * 60,
-        retry: { enabled: true, max_count: 3 },
-        modal: {
-          ondismiss: async function () {
-            setStatus("warning", "Checkout closed", "Payment was not completed. You can retry safely.");
-            setButtonState(false, "Retry Payment");
-            await reportPaymentStatus(order.id || order.order_id, "retryable", "Checkout closed by user");
-          }
-        },
-        handler: function (response) {
-          reusableOrder = null;
-          setStatus("success", "Payment received", "Verifying payment and generating your receipt...");
-          setButtonState(true, "Verifying payment...");
-          const form = document.createElement("form");
-          form.method = "POST";
-          form.action = "{{ url_for('payment_success_redirect') }}";
-          form.style.display = "none";
-          {
-            const input = document.createElement("input");
-            input.type = "hidden";
-            input.name = "csrf_token";
-            input.value = window.CSRF_TOKEN || "";
-            form.appendChild(input);
-          }
-          const providerPrefix = ["razor", "pay"].join("");
-          const secureFields = [
-            ["gateway", "razorpay"],
-            ["payment_token", response[`${providerPrefix}_payment_id`]],
-            ["order_token", response[`${providerPrefix}_order_id`]],
-            ["checkout_signature", response[`${providerPrefix}_signature`]]
-          ];
-          secureFields.forEach(([name, value]) => {
-            const input = document.createElement("input");
-            input.type = "hidden";
-            input.name = name;
-            input.value = value || "";
-            form.appendChild(input);
-          });
-          document.body.appendChild(form);
-          form.submit();
-        },
-        prefill: { name: data.name, email: data.email, contact: data.phone },
-        theme: { color: "#92400e" }
-      });
-      rzp.on("payment.failed", async function (response) {
-        const reason = response?.error?.description || "Payment failed. Please retry.";
-        setStatus("error", "Payment failed", reason);
-        setButtonState(false, "Retry Payment");
-        await reportPaymentStatus(order.id || order.order_id, "failed", reason);
-      });
-      rzp.open();
+      // Razorpay has been removed. Only Cashfree and QR / Bank Transfer are available.
+      await window.showUiAlert("This payment method is not available. Please choose Cashfree or QR / Bank Transfer.", "error", "Payment Unavailable");
+      setButtonState(false, AUTHENTICATED ? "Proceed to Payment" : "Verify & Proceed to Payment");
     } catch (err) {
       if (window.turnstile) {
         window.turnstile.reset();
@@ -595,7 +515,7 @@
   });
 
   // ── Patch payBtn click to handle QR selection ─────────────────────────────
-  // The existing listener above handles Cashfree/Razorpay. For QR we intercept early.
+  // The existing listener above handles Cashfree. For QR we intercept early.
   payBtn.addEventListener('click', async function handleQRClick(e) {
     const selectedMethodEl = document.querySelector('input[name="paymentMethod"]:checked');
     if (!selectedMethodEl || selectedMethodEl.value !== 'qr') return; // let the existing handler run for other methods

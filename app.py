@@ -585,7 +585,7 @@ app.config.update(
 # Set RESEND_API_KEY to send through Resend; Flask-Mail stays as a fallback for
 # environments where only SMTP credentials are configured.
 RESEND_API_KEY = (os.getenv("RESEND_API_KEY") or "").strip()
-RESEND_FROM = (os.getenv("RESEND_FROM") or "Think.4U <onboarding@resend.dev>").strip()
+RESEND_FROM = (os.getenv("RESEND_FROM") or "Think.4U <noreply@think4u.org>").strip()
 app.config["MAIL_TIMEOUT"] = 20
 
 mail = Mail(app)

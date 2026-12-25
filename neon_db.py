@@ -383,7 +383,11 @@ class NeonClient:
     """
 
     def __init__(self, connection_url=None, min_conn=1, max_conn=10):
-        self.connection_url = connection_url or os.getenv("DATABASE_URL")
+        self.connection_url = (
+            connection_url
+            or (os.getenv("DATABASE_URL") or "").strip()
+            or (os.getenv("NCHARITY4U_DATABASE_URL") or "").strip()
+        )
         self.min_conn = min_conn
         self.max_conn = max_conn
         self.pool = None

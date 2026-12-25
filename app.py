@@ -52,6 +52,12 @@ except ImportError:
 # Load environment variables
 load_dotenv()
 
+# Vercel Neon integration can prefix variable names (for example NCHARITY4U_DATABASE_URL).
+if not (os.getenv("DATABASE_URL") or "").strip():
+    _prefixed_db_url = (os.getenv("NCHARITY4U_DATABASE_URL") or "").strip()
+    if _prefixed_db_url:
+        os.environ["DATABASE_URL"] = _prefixed_db_url
+
 # ── Payment Gateway imports ───────────────────────────────────────────────
 from payment_gateways.cashfree_gateway import CashfreeGateway
 from payment_gateways.razorpay_gateway import RazorpayGateway

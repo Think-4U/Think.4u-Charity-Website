@@ -4688,7 +4688,15 @@ def user_donations():
     except Exception as e:
         app.logger.warning(f"User donations lookup failed: {e}")
 
-    return render_template("donation_history.html", donations=donations)
+    paid_donations = [d for d in donations if d.get("status") == "paid"]
+    total_donated = sum((d.get("amount") or 0) for d in paid_donations) / 100
+
+    return render_template(
+        "donation_history.html",
+        donations=donations,
+        total_donated=total_donated,
+        donation_records_count=len(paid_donations),
+    )
 
 
 @app.route("/previous-donations")

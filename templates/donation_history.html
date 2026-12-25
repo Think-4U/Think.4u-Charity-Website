@@ -12,6 +12,21 @@
             <a href="{{ url_for('dashboard') }}" class="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold">Back to Dashboard</a>
         </div>
 
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+            <div class="bg-white rounded-2xl shadow border p-5">
+                <p class="text-sm text-slate-500">Total Paid</p>
+                <p class="text-2xl font-black text-emerald-600">Rs {{ "{:,.2f}".format(total_donated or 0) }}</p>
+            </div>
+            <div class="bg-white rounded-2xl shadow border p-5">
+                <p class="text-sm text-slate-500">Successful Payments</p>
+                <p class="text-2xl font-black text-blue-600">{{ donation_records_count or 0 }}</p>
+            </div>
+            <div class="bg-white rounded-2xl shadow border p-5">
+                <p class="text-sm text-slate-500">All Records</p>
+                <p class="text-2xl font-black text-slate-700">{{ donations|length }}</p>
+            </div>
+        </div>
+
         <div class="bg-white rounded-2xl shadow border overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="w-full">
@@ -21,6 +36,7 @@
                             <th class="text-left px-5 py-3 text-sm font-bold text-slate-700">Date</th>
                             <th class="text-left px-5 py-3 text-sm font-bold text-slate-700">Amount</th>
                             <th class="text-left px-5 py-3 text-sm font-bold text-slate-700">Purpose</th>
+                            <th class="text-left px-5 py-3 text-sm font-bold text-slate-700">Method</th>
                             <th class="text-left px-5 py-3 text-sm font-bold text-slate-700">Status</th>
                             <th class="text-left px-5 py-3 text-sm font-bold text-slate-700">Receipt</th>
                         </tr>
@@ -32,6 +48,7 @@
                             <td class="px-5 py-3 text-slate-700">{{ d.created_at[:19] if d.created_at else '-' }}</td>
                             <td class="px-5 py-3 font-bold text-emerald-600">Rs {{ "{:,.2f}".format((d.amount or 0) / 100) }}</td>
                             <td class="px-5 py-3 text-sm text-slate-700">{{ d.purpose_label or 'Self donation' }}</td>
+                            <td class="px-5 py-3 text-sm text-slate-700">{{ d.payment_method or '-' }}</td>
                             <td class="px-5 py-3">
                                 <span class="text-sm font-semibold {% if d.status == 'paid' %}text-green-600{% elif d.status == 'pending' %}text-amber-600{% else %}text-red-600{% endif %}">
                                     {% if d.status == 'failed' %}Failed (Timed Out){% else %}{{ d.status|title if d.status else '-' }}{% endif %}
@@ -47,7 +64,7 @@
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="6" class="px-5 py-10 text-center text-slate-500">No previous donations found.</td>
+                            <td colspan="7" class="px-5 py-10 text-center text-slate-500">No previous donations found.</td>
                         </tr>
                         {% endfor %}
                     </tbody>

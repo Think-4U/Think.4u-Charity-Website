@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS public.donations (
     phone TEXT,
     address TEXT,
     amount INTEGER NOT NULL CHECK (amount > 0),
+    currency TEXT NOT NULL DEFAULT 'INR',
     donation_ref TEXT,
     donation_number BIGINT,
     purpose_type TEXT NOT NULL DEFAULT 'self',

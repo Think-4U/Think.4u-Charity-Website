@@ -3869,22 +3869,35 @@ def signup():
 
 @app.route("/verify-signup", methods=["GET", "POST"])
 def verify_signup():
+    wants_json = request.is_json
+
+    def _fail(message, status=400):
+        if wants_json:
+            return jsonify({"error": message}), status
+        flash(message, "error")
+        return redirect(url_for("verify_signup"))
+
     pending = session.get("pending_signup")
     if not pending:
+        if wants_json:
+            return jsonify({
+                "error": "Signup session expired. Please sign up again.",
+                "redirect": url_for("signup"),
+            }), 400
         flash("Signup session expired. Please sign up again.", "error")
         return redirect(url_for("signup"))
 
     if request.method == "POST":
+        data = request.get_json(silent=True) or {} if wants_json else request.form
+
         turnstile_token = get_turnstile_token()
         if not verify_turnstile(turnstile_token, get_client_ip()):
-            flash("Security verification failed. Please try again.", "error")
-            return redirect(url_for("verify_signup"))
+            return _fail("Security verification failed. Please try again.")
 
-        otp_code = clean_text(request.form.get("otp"), 10)
+        otp_code = clean_text(data.get("otp"), 10)
         ok, payload_or_message = validate_pending_otp("signup", otp_code)
         if not ok:
-            flash(payload_or_message, "error")
-            return redirect(url_for("verify_signup"))
+            return _fail(payload_or_message)
 
         payload = payload_or_message.get("payload", {})
         email = payload_or_message.get("email")
@@ -3893,6 +3906,11 @@ def verify_signup():
             existing = supabase.table("users").select("*").eq("email", email).limit(1).execute()
             if existing.data:
                 session.pop("pending_signup", None)
+                if wants_json:
+                    return jsonify({
+                        "error": "Account already exists. Please login.",
+                        "redirect": url_for("login"),
+                    }), 409
                 flash("Account already exists. Please login.", "info")
                 return redirect(url_for("login"))
 
@@ -3945,10 +3963,22 @@ def verify_signup():
                 "Your account is ready. You can now donate, volunteer, and access your dashboard."
             )
 
+            if wants_json:
+                return jsonify({
+                    "ok": True,
+                    "verified": True,
+                    "message": "Signup complete. Welcome!",
+                    "redirect": url_for("dashboard"),
+                }), 200
+
             flash("Signup complete. Welcome!", "success")
             return redirect(url_for("dashboard"))
         except Exception as e:
             app.logger.error(f"Signup verification error: {e}")
+            if wants_json and not DB_ENABLED:
+                return jsonify({"error": "Database is not connected. Please try again later."}), 503
+            if wants_json:
+                return jsonify({"error": "Unable to verify signup. Please try again."}), 500
             flash("Unable to verify signup. Please try again.", "error")
 
     return render_template("verify_otp.html", flow="signup")

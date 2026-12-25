@@ -370,6 +370,19 @@ class _NeonStorage:
         return True
 
 
+def _find_database_url_env():
+    """Find the database URL from common Vercel/Neon variable names."""
+    for name in ("NCHARITY4U_DATABASE_URL", "POSTGRES_URL", "NEON_DATABASE_URL"):
+        value = (os.getenv(name) or "").strip()
+        if value:
+            return value
+    for name, value in os.environ.items():
+        upper = name.upper()
+        if upper.endswith("_DATABASE_URL") and not upper.endswith("_UNPOOLED") and (value or "").strip():
+            return value.strip()
+    return ""
+
+
 class NeonClient:
     """
     Thread-safe connection pool manager for Neon PostgreSQL.
@@ -386,7 +399,7 @@ class NeonClient:
         self.connection_url = (
             connection_url
             or (os.getenv("DATABASE_URL") or "").strip()
-            or (os.getenv("NCHARITY4U_DATABASE_URL") or "").strip()
+            or _find_database_url_env()
         )
         self.min_conn = min_conn
         self.max_conn = max_conn

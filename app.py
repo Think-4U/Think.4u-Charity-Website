@@ -54,7 +54,13 @@ load_dotenv()
 
 # Vercel Neon integration can prefix variable names (for example NCHARITY4U_DATABASE_URL).
 if not (os.getenv("DATABASE_URL") or "").strip():
-    _prefixed_db_url = (os.getenv("NCHARITY4U_DATABASE_URL") or "").strip()
+    _prefixed_db_url = (os.getenv("NCHARITY4U_DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL") or "").strip()
+    if not _prefixed_db_url:
+        for _env_name, _env_value in os.environ.items():
+            _upper_name = _env_name.upper()
+            if _upper_name.endswith("_DATABASE_URL") and not _upper_name.endswith("_UNPOOLED") and (_env_value or "").strip():
+                _prefixed_db_url = _env_value.strip()
+                break
     if _prefixed_db_url:
         os.environ["DATABASE_URL"] = _prefixed_db_url
 
@@ -395,6 +401,7 @@ DATABASE_URL = os.getenv('DATABASE_URL')
 DB_HOST = urlparse(DATABASE_URL or "").hostname or ""
 DB_BACKEND = "none"
 DB_ENABLED = False
+DB_INIT_ERROR = None
 db = None
 
 if DATABASE_URL:
@@ -407,12 +414,15 @@ if DATABASE_URL:
             app.logger.info("Connected to Neon DB successfully (%s)", DB_HOST)
         else:
             app.logger.error("Failed to connect to Neon DB pool. Check DATABASE_URL.")
+            DB_INIT_ERROR = "Neon connection failed. Check DATABASE_URL."
             db = _NoOpDB()
     except Exception as neon_init_error:
         app.logger.error(f"Neon DB initialization failed: {neon_init_error}")
+        DB_INIT_ERROR = "Neon DB initialization failed."
         db = _NoOpDB()
 else:
     app.logger.warning("DATABASE_URL environment variable is missing. Running in limited no-op mode.")
+    DB_INIT_ERROR = "DATABASE_URL is not configured."
     db = _NoOpDB()
 
 # Primary database client & compatibility alias
@@ -1808,11 +1818,45 @@ def generate_otp():
     return f"{secrets.randbelow(1000000):06d}"
 
 
+# OTP codes are stored only as keyed HMAC-SHA256 hashes (salted per code).
+# The key comes from the server environment, so a leaked session cookie cannot
+# be used to brute-force the 6 digit code offline.
+OTP_HASH_SECRET = (os.getenv("OTP_SECRET") or os.getenv("SECRET_KEY") or "dev-otp-secret").encode("utf-8")
+OTP_HASH_PREFIX = "hmac_sha256"
+
+
+def hash_otp_code(otp_code):
+    """Hash an OTP code with a random salt and the server secret."""
+    salt = secrets.token_hex(16)
+    code = clean_text(str(otp_code or ""), 10)
+    digest = hmac.new(OTP_HASH_SECRET, f"{salt}:{code}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{OTP_HASH_PREFIX}${salt}${digest}"
+
+
+def verify_otp_hash(stored_hash, otp_code):
+    """Check an OTP code against its stored hash. Old werkzeug hashes still work."""
+    stored_hash = str(stored_hash or "")
+    code = clean_text(str(otp_code or ""), 10)
+    if not stored_hash or not code:
+        return False
+    if stored_hash.startswith(OTP_HASH_PREFIX + "$"):
+        parts = stored_hash.split("$", 2)
+        if len(parts) != 3:
+            return False
+        _, salt, digest = parts
+        candidate = hmac.new(OTP_HASH_SECRET, f"{salt}:{code}".encode("utf-8"), hashlib.sha256).hexdigest()
+        return secrets.compare_digest(candidate, digest)
+    try:
+        return check_password_hash(stored_hash, code)
+    except Exception:
+        return False
+
+
 def set_pending_otp(flow, email, payload):
     otp = generate_otp()
     session[f"pending_{flow}"] = {
         "email": email,
-        "otp_hash": generate_password_hash(otp),
+        "otp_hash": hash_otp_code(otp),
         "expires_at": int(datetime.now(timezone.utc).timestamp()) + OTP_EXPIRY_SECONDS,
         "attempts": 0,
         "payload": payload,
@@ -1827,7 +1871,7 @@ def validate_pending_otp(flow, otp_code):
     if int(datetime.now(timezone.utc).timestamp()) > pending.get("expires_at", 0):
         session.pop(f"pending_{flow}", None)
         return False, "OTP expired. Please try again."
-    if not check_password_hash(pending.get("otp_hash", ""), clean_text(otp_code, 10)):
+    if not verify_otp_hash(pending.get("otp_hash", ""), clean_text(otp_code, 10)):
         pending["attempts"] = pending.get("attempts", 0) + 1
         session[f"pending_{flow}"] = pending
         if pending["attempts"] >= 5:
@@ -1863,7 +1907,7 @@ def resend_otp(flow):
         return jsonify({"error": "Invalid session data."}), 400
         
     otp = generate_otp()
-    pending["otp_hash"] = generate_password_hash(otp)
+    pending["otp_hash"] = hash_otp_code(otp)
     pending["expires_at"] = int(datetime.now(timezone.utc).timestamp()) + OTP_EXPIRY_SECONDS
     pending["attempts"] = 0
     session[f"pending_{flow}"] = pending
@@ -2792,6 +2836,12 @@ def healthz():
         db_health = db.get_health_status()
     elif DB_ENABLED:
         db_health = {"healthy": True, "status": "connected"}
+    else:
+        db_health = {
+            "healthy": False,
+            "status": "unconfigured" if not (DATABASE_URL or "").strip() else "unhealthy",
+            "error": DB_INIT_ERROR or "Database is not configured.",
+        }
 
     overall_healthy = db_health.get("healthy", False) or not DATABASE_URL
     return jsonify({
@@ -2895,7 +2945,7 @@ def start_public_donation_verification():
 
     otp_code = f"{secrets.randbelow(900000) + 100000}"
     session["donation_otp_email"] = email
-    session["donation_otp_email_code"] = generate_password_hash(otp_code)
+    session["donation_otp_email_code"] = hash_otp_code(otp_code)
     session["donation_otp_email_expires_at"] = int(datetime.now(timezone.utc).timestamp()) + OTP_EXPIRY_SECONDS
     session["donation_otp_email_attempts"] = 0
     session["donation_otp_name"] = name
@@ -2973,7 +3023,7 @@ def verify_public_donation():
         if attempts >= 5:
             session.pop("donation_otp_email_code", None)
             return jsonify({"error": "Too many invalid attempts. Please request a new OTP."}), 429
-        if not check_password_hash(stored_hash, otp):
+        if not verify_otp_hash(stored_hash, otp):
             session["donation_otp_email_attempts"] = attempts + 1
             return jsonify({"error": "OTP is incorrect. Please check the code and try again."}), 400
 

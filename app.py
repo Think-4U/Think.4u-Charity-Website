@@ -414,7 +414,13 @@ if DATABASE_URL:
             app.logger.info("Connected to Neon DB successfully (%s)", DB_HOST)
         else:
             app.logger.error("Failed to connect to Neon DB pool. Check DATABASE_URL.")
+            _db_error_detail = str(getattr(db, "last_error", "") or "").strip()
+            for _secret_val in (_db_password, os.getenv("DATABASE_URL")):
+                if _secret_val:
+                    _db_error_detail = _db_error_detail.replace(_secret_val, "[redacted]")
             DB_INIT_ERROR = "Neon connection failed. Check DATABASE_URL."
+            if _db_error_detail:
+                DB_INIT_ERROR += f" ({_db_error_detail[:120]})"
             db = _NoOpDB()
     except Exception as neon_init_error:
         app.logger.error(f"Neon DB initialization failed: {neon_init_error}")

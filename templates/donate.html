@@ -479,6 +479,7 @@
           const errDesc = err?.message || "Cashfree payment closed or failed.";
           setStatus("error", "Payment failed", errDesc);
           setButtonState(false, "Retry Payment");
+          reportPaymentStatus(order.id || order.order_id || lastOrderId, "failed", errDesc);
         });
         return;
       }

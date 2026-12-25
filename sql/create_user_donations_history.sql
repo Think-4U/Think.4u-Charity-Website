@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS public.donations (
     razorpay_signature TEXT,
     payment_method TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
+    failure_reason TEXT,
+    gateway_response JSONB,
+    paid_at TIMESTAMPTZ,
+    failed_at TIMESTAMPTZ,
     receipt_emailed BOOLEAN NOT NULL DEFAULT false,
     verified_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -53,6 +57,10 @@ ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS razorpay_payment_id TEXT;
 ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS razorpay_signature TEXT;
 ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS payment_method TEXT;
 ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS failure_reason TEXT;
+ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS gateway_response JSONB;
+ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS failed_at TIMESTAMPTZ;
 ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS receipt_emailed BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
 ALTER TABLE public.donations ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();

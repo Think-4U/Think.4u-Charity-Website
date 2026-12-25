@@ -783,7 +783,8 @@ def load_user(user_id):
 @login_manager.unauthorized_handler
 def unauthorized():
     flash("Please log in to access this page", "error")
-    return redirect(url_for('login', next=request.path))
+    next_path = request.full_path.rstrip('?') if request.query_string else request.path
+    return redirect(url_for('login', next=next_path))
 
 
 def get_client_ip():
@@ -2038,6 +2039,36 @@ def ensure_event_for_program(program_row):
     return None
 
 
+def donation_failure_fields(reason="", payment_id=None, status="failed"):
+    """Fields stored when a donation payment fails, is cancelled, or times out."""
+    now = datetime.now(timezone.utc).isoformat()
+    fields = {
+        "status": status,
+        "failure_reason": clean_text(reason, 500) or "Payment failed",
+        "failed_at": now,
+        "updated_at": now,
+    }
+    if payment_id:
+        fields["razorpay_payment_id"] = clean_text(payment_id, 120)
+    return fields
+
+
+def record_donation_failure(order_id, reason="", payment_id=None, status="failed"):
+    """Mark a pending donation as failed or cancelled and store the reason."""
+    if not order_id:
+        return False
+    try:
+        supabase.table("donations") \
+            .update(donation_failure_fields(reason, payment_id, status)) \
+            .eq("razorpay_order_id", order_id) \
+            .eq("status", "pending") \
+            .execute()
+        return True
+    except Exception as e:
+        app.logger.warning(f"Could not record donation failure for {order_id}: {e}")
+        return False
+
+
 def expire_stale_pending_donations(user_id=None, email=None):
     """Mark pending donations older than timeout as failed."""
     if user_id is None and not email:
@@ -2049,7 +2080,7 @@ def expire_stale_pending_donations(user_id=None, email=None):
     try:
         if user_id is not None:
             response = supabase.table("donations").update(
-                {"status": "failed"}
+                donation_failure_fields("Payment timed out (not completed in time)")
             ).eq(
                 "status", "pending"
             ).eq(
@@ -2064,7 +2095,7 @@ def expire_stale_pending_donations(user_id=None, email=None):
     try:
         if email:
             response = supabase.table("donations").update(
-                {"status": "failed"}
+                donation_failure_fields("Payment timed out (not completed in time)")
             ).eq(
                 "status", "pending"
             ).eq(
@@ -2256,7 +2287,8 @@ def apply_security_controls():
                 return jsonify({"error": "Session expired due to inactivity"}), 401
             timeout_minutes = max(1, INACTIVITY_TIMEOUT_SECONDS // 60)
             flash(f"Session expired after {timeout_minutes} minute(s) of inactivity. Please log in again.", "warning")
-            return redirect(url_for("login", next=request.path))
+            next_path = request.full_path.rstrip("?") if request.query_string else request.path
+            return redirect(url_for("login", next=next_path))
 
         session.permanent = True
         session["last_activity_ts"] = now_ts
@@ -2864,6 +2896,7 @@ def healthz():
 
 
 @app.route("/donate")
+@login_required
 def donate():
     """Donation page – choose Cashfree or QR/Bank Transfer."""
     donation_context = {
@@ -3042,6 +3075,7 @@ def verify_public_donation():
 
 
 @app.route("/donate-upi")
+@login_required
 def donate_upi():
     """UPI donation – redirect to main donate page."""
     return redirect(url_for("donate"))
@@ -3054,6 +3088,7 @@ def donate_upi_verify():
 
 
 @app.route("/create-order", methods=["POST"])
+@login_required
 def create_order():
     """Create a payment order using Cashfree."""
     data = request.get_json(silent=True) or {}
@@ -3098,7 +3133,11 @@ def create_order():
         return jsonify({"error": "Failed to create payment order. Please try again."}), 500
 
     # Persist a pending donation record in the DB
+    donation_ref = None
     try:
+        user_id = current_db_user_id() if current_user.is_authenticated else None
+        donation_ref, donation_number = make_donation_ref(user_id=user_id, email=donor["email"])
+        now_iso = datetime.now(timezone.utc).isoformat()
         insert_data = {
             "razorpay_order_id": order["order_id"],
             "amount": amount_paise,
@@ -3110,34 +3149,34 @@ def create_order():
             "phone": donor.get("phone", ""),
             "address": donor.get("address", ""),
             "purpose_type": notes.get("purpose_type", "self"),
+            "purpose_id": clean_text(data.get("purpose_id", ""), 80),
             "purpose_label": notes.get("purpose", "Think.4U Donation"),
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "donation_ref": donation_ref,
+            "donation_number": donation_number,
+            "created_at": now_iso,
+            "updated_at": now_iso,
         }
-        if current_user.is_authenticated:
-            insert_data["user_id"] = current_db_user_id()
+        if user_id is not None:
+            insert_data["user_id"] = user_id
         supabase.table("donations").insert(insert_data).execute()
     except Exception as db_err:
         app.logger.warning(f"Could not persist pending donation record: {db_err}")
 
+    if donation_ref:
+        order["donation_ref"] = donation_ref
     return jsonify(order), 200
 
 
 @app.route("/payment-status", methods=["POST"])
+@login_required
 def payment_status_update():
-    """Accept client-side payment status updates (pre-verification telemetry)."""
+    """Record client-side payment failure or cancel events."""
     data = request.get_json(silent=True) or {}
     order_id = clean_text(data.get("order_id", ""), 120)
-    status = clean_text(data.get("status", ""), 40)
-    reason = clean_text(data.get("reason", ""), 200)
-    if order_id and status in ("failed", "cancelled", "pending"):
-        try:
-            supabase.table("donations") \
-                .update({"status": status}) \
-                .eq("razorpay_order_id", order_id) \
-                .eq("status", "pending") \
-                .execute()
-        except Exception as e:
-            app.logger.warning(f"payment_status_update DB write failed: {e}")
+    status = clean_text(data.get("status", ""), 40).lower()
+    reason = clean_text(data.get("reason", ""), 300)
+    if order_id and status in ("failed", "cancelled"):
+        record_donation_failure(order_id, reason or status.title(), status=status)
     return jsonify({"ok": True}), 200
 
 
@@ -3172,17 +3211,11 @@ def payment_success_redirect():
     error_description = clean_text(params.get("error_description"), 250)
 
     if order_id and (error_code or error_description):
-        if current_user.is_authenticated:
-            try:
-                supabase.table("donations") \
-                    .update({"status": "failed", "payment_method": gw.gateway_name}) \
-                    .eq("razorpay_order_id", order_id) \
-                    .eq("user_id", current_db_user_id()) \
-                    .eq("status", "pending") \
-                    .execute()
-            except Exception as e:
-                app.logger.warning(f"Failed to mark order as failed after redirect: {e}")
-
+        record_donation_failure(
+            order_id,
+            error_description or error_code or "Payment failed or was cancelled.",
+            payment_id=payment_id,
+        )
         flash(error_description or "Payment failed or was cancelled.", "error")
         return redirect(url_for("donate") if current_user.is_authenticated else url_for("index"))
 
@@ -3206,6 +3239,11 @@ def payment_success_redirect():
         if not verification_result.get("verified"):
             err_msg = verification_result.get("error") or "Payment verification failed."
             app.logger.warning(f"Payment verification failed for order {order_id} via {gw.gateway_name}: {err_msg}")
+            record_donation_failure(
+                order_id,
+                err_msg,
+                payment_id=payment_id or verification_result.get("payment_id"),
+            )
             flash("Payment verification failed. If your account was debited, our team will verify it shortly.", "error")
             return redirect(url_for("donate") if current_user.is_authenticated else url_for("index"))
 
@@ -3233,12 +3271,26 @@ def payment_success_redirect():
         was_already_paid = bool(existing_donation.get("status") == "paid")
         final_payment_id = verification_result.get("payment_id") or payment_id or f"{gw.gateway_id}_{order_id}"
 
+        payment_method_label = verification_result.get("payment_method") or gw.gateway_name
+        now_iso = datetime.now(timezone.utc).isoformat()
         response = supabase.table("donations") \
             .update({
                 "razorpay_payment_id": final_payment_id,
                 "razorpay_signature": signature or f"{gw.gateway_id}_verified",
                 "status": "paid",
-                "payment_method": gw.gateway_name
+                "payment_method": payment_method_label,
+                "failure_reason": None,
+                "paid_at": now_iso,
+                "verified_at": now_iso,
+                "updated_at": now_iso,
+                "gateway_response": {
+                    "gateway": gw.gateway_id,
+                    "status": verification_result.get("status") or "PAID",
+                    "order_id": order_id,
+                    "payment_id": final_payment_id,
+                    "amount_paise": verified_amount_paise,
+                    "payment_method": payment_method_label,
+                },
             }) \
             .eq("razorpay_order_id", order_id) \
             .execute()
@@ -3324,11 +3376,25 @@ def payment_webhook():
             if existing.data:
                 donation = existing.data[0]
                 if donation.get("status") != "paid":
-                    supabase.table("donations").update({
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    paid_fields = {
                         "razorpay_payment_id": payment_id,
                         "status": "paid",
-                        "payment_method": gw.gateway_name
-                    }).eq("razorpay_order_id", order_id).execute()
+                        "payment_method": gw.gateway_name,
+                        "failure_reason": None,
+                        "paid_at": now_iso,
+                        "verified_at": now_iso,
+                        "updated_at": now_iso,
+                        "gateway_response": {
+                            "gateway": gw.gateway_id,
+                            "status": "PAID",
+                            "order_id": order_id,
+                            "payment_id": payment_id,
+                            "event_type": res.get("event_type") or "PAYMENT_SUCCESS",
+                        },
+                    }
+                    supabase.table("donations").update(paid_fields).eq("razorpay_order_id", order_id).execute()
+                    donation.update(paid_fields)
                     try:
                         apply_paid_donation_effects(donation)
                     except Exception as e:
@@ -3337,6 +3403,13 @@ def payment_webhook():
         except Exception as e:
             app.logger.error(f"Webhook processing error: {e}")
             return jsonify({"error": "Processing failed"}), 500
+    elif order_id and status in ("FAILED", "CANCELLED", "EXPIRED"):
+        record_donation_failure(
+            order_id,
+            res.get("error") or res.get("event_type") or "Payment failed",
+            payment_id=payment_id,
+            status=status.lower(),
+        )
 
     return jsonify({"status": "ok"}), 200
 
@@ -3857,6 +3930,7 @@ def signup():
         role = clean_text(request.form.get("role") or "donor", 20).lower()
         captcha_answer = request.form.get("captcha_answer")
         turnstile_token = get_turnstile_token()
+        next_page = request.args.get("next") or request.form.get("next")
         # New: handle optional phone verification
         phone_raw = clean_text(request.form.get("phone", ""), 20)
         phone_otp = clean_text(request.form.get("phone_otp", ""), 10)
@@ -3902,6 +3976,7 @@ def signup():
                 "password_hash": generate_password_hash(password),
                 "role": role,
                 "phone": norm_phone_signup,
+                "next_page": next_page if is_safe_redirect_url(next_page) else "",
             })
             email_sent = send_otp_email(email, otp, "Signup Verification")
             if email_sent:
@@ -4019,16 +4094,18 @@ def verify_signup():
                 "Your account is ready. You can now donate, volunteer, and access your dashboard."
             )
 
+            next_page = payload.get("next_page")
+            redirect_target = next_page if next_page and is_safe_redirect_url(next_page) else url_for("dashboard")
             if wants_json:
                 return jsonify({
                     "ok": True,
                     "verified": True,
                     "message": "Signup complete. Welcome!",
-                    "redirect": url_for("dashboard"),
+                    "redirect": redirect_target,
                 }), 200
 
             flash("Signup complete. Welcome!", "success")
-            return redirect(url_for("dashboard"))
+            return redirect(redirect_target)
         except Exception as e:
             app.logger.error(f"Signup verification error: {e}")
             if wants_json and not DB_ENABLED:

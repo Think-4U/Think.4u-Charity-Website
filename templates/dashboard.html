@@ -71,9 +71,13 @@
                         <div>
                             <p class="font-semibold text-slate-900">{{ d.created_at[:10] if d.created_at else 'N/A' }}</p>
                             <p class="text-xs text-slate-500">{{ d.donation_ref or ('T4U-' ~ d.id) }}{% if d.payment_method %} &middot; {{ d.payment_method }}{% endif %}</p>
+                            {% if d.razorpay_payment_id %}<p class="text-xs text-slate-400">Payment ID: {{ d.razorpay_payment_id }}</p>{% endif %}
                             <p class="text-sm {% if d.status == 'paid' %}text-green-600{% elif d.status == 'pending' %}text-amber-600{% else %}text-red-600{% endif %}">
                                 {{ d.status|title if d.status else 'Unknown' }}
                             </p>
+                            {% if d.status in ['failed', 'cancelled'] and d.failure_reason %}
+                            <p class="text-xs text-red-500">{{ d.failure_reason }}</p>
+                            {% endif %}
                         </div>
                         <div class="text-right">
                             <p class="font-black text-emerald-600">Rs {{ "{:,.2f}".format((d.amount or 0) / 100) }}</p>

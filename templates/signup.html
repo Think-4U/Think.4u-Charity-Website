@@ -26,11 +26,13 @@
                 <span>Sign up with Google</span>
             </a>
 
+            {# Mobile OTP signup is disabled for now. Keep this block for later.
             <a href="{{ url_for('login_phone') }}"
                class="w-full flex items-center justify-center gap-2 py-3 px-4 bg-amber-50/70 border border-amber-200 rounded-xl text-sm font-bold text-amber-900 hover:bg-amber-100/80 transition-all hover:scale-[1.01]">
                 <i data-lucide="smartphone" class="w-4 h-4 text-amber-700"></i>
                 <span>Register / Sign in with Mobile OTP</span>
             </a>
+            #}
         </div>
 
         <div class="relative flex py-2 items-center">
@@ -39,7 +41,7 @@
             <div class="flex-grow border-t border-gray-200"></div>
         </div>
 
-        <form class="space-y-4" method="POST" action="{{ url_for("signup") }}">
+        <form class="space-y-4" method="POST" action="{{ url_for('signup', next=request.args.get('next')) if request.args.get('next') else url_for('signup') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
             <div class="space-y-4">
@@ -81,6 +83,7 @@
                     </select>
                 </div>
 
+                {# Optional Phone Verification is disabled for now. Keep this block for later.
                 <!-- Optional Phone Verification -->
                 <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
                     <p class="text-xs font-bold text-amber-800 uppercase tracking-wide">📱 Optional: Verify Mobile (enables SMS OTP login)</p>
@@ -109,6 +112,7 @@
                     </div>
                     <p class="text-xs text-gray-500">Verifying your phone lets you log in via Mobile OTP later.</p>
                 </div>
+                #}
 
                 <div class="bg-gray-50 p-4 rounded-xl border border-gray-200">
                     <label for="captcha_answer" class="block text-sm font-bold text-charity-dark mb-2">Security Question: <span class="text-charity-gold">{{ captcha_question }}</span></label>
@@ -140,6 +144,7 @@
 </div>
 {% endblock %}
 
+{# Signup phone OTP script is disabled for now. Keep this block for later.
 {% block scripts %}
 <script>
 document.addEventListener("DOMContentLoaded", () => {
@@ -231,3 +236,4 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 </script>
 {% endblock %}
+#}

@@ -83,7 +83,7 @@
         <div class="text-center pt-6 border-t border-gray-100">
             <p class="text-sm text-gray-600">
                 Don't have an account? 
-                <a href="{{ url_for("signup") }}" class="font-bold text-charity-gold hover:underline">Sign up now</a>
+                <a href="{{ url_for('signup', next=next_page) if next_page else url_for('signup') }}" class="font-bold text-charity-gold hover:underline">Sign up now</a>
             </p>
         </div>
     </div>

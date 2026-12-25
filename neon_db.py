@@ -460,7 +460,7 @@ class NeonClient:
             logger.info("Connected to Neon DB successfully (%s).", _mask_db_url(self.connection_url))
         except Exception as e:
             logger.error("Failed to connect to Neon DB: %s", e)
-            self.last_error = str(e)[:160]
+            self.last_error = str(e)[:300]
             self.pool = None
             self.is_connected = False
 

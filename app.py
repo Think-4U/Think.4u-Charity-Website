@@ -420,7 +420,7 @@ if DATABASE_URL:
                     _db_error_detail = _db_error_detail.replace(_secret_val, "[redacted]")
             DB_INIT_ERROR = "Neon connection failed. Check DATABASE_URL."
             if _db_error_detail:
-                DB_INIT_ERROR += f" ({_db_error_detail[:120]})"
+                DB_INIT_ERROR += f" ({_db_error_detail[:260]})"
             db = _NoOpDB()
     except Exception as neon_init_error:
         app.logger.error(f"Neon DB initialization failed: {neon_init_error}")

@@ -2053,20 +2053,257 @@ def donation_failure_fields(reason="", payment_id=None, status="failed"):
     return fields
 
 
+_DONATION_COLUMNS_CACHE = {"columns": None, "expires_at": 0.0}
+PENDING_DONATION_SESSION_KEY = "pending_donations"
+
+
+def get_donation_table_columns():
+    """Return the current donations table columns, or None if unreadable."""
+    now = time.time()
+    cached = _DONATION_COLUMNS_CACHE["columns"]
+    if cached is not None and now < _DONATION_COLUMNS_CACHE["expires_at"]:
+        return cached
+    columns = None
+    try:
+        if hasattr(db, "execute_sql"):
+            rows = db.execute_sql(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'donations'"
+            )
+            found = {row.get("column_name") for row in (rows or []) if row.get("column_name")}
+            if found:
+                columns = found
+    except Exception as e:
+        app.logger.warning(f"Could not read donations columns: {e}")
+    if columns:
+        _DONATION_COLUMNS_CACHE["columns"] = columns
+        _DONATION_COLUMNS_CACHE["expires_at"] = now + 300
+    return columns
+
+
+def filter_donation_fields(payload):
+    """Drop keys that the live donations table does not have."""
+    columns = get_donation_table_columns()
+    if not columns:
+        return dict(payload)
+    return {key: value for key, value in payload.items() if key in columns}
+
+
+def insert_donation_record(payload):
+    """Insert a donation row using only columns that exist in the table."""
+    filtered = filter_donation_fields(payload)
+    if not filtered:
+        return None
+    try:
+        response = supabase.table("donations").insert(filtered).execute()
+        return (response.data or [None])[0]
+    except Exception as e:
+        app.logger.error(f"Donation insert failed: {e}")
+        return None
+
+
+def update_donation_record(order_id, payload, only_pending=False):
+    """Update a donation by gateway order id using only existing columns."""
+    if not order_id:
+        return []
+    filtered = filter_donation_fields(payload)
+    if not filtered:
+        return []
+
+    def _run(data):
+        query = supabase.table("donations").update(data).eq("razorpay_order_id", order_id)
+        if only_pending:
+            query = query.eq("status", "pending")
+        return query.execute().data or []
+
+    try:
+        return _run(filtered)
+    except Exception as e:
+        app.logger.warning(f"Donation update failed for {order_id}: {e}")
+        base_keys = ("status", "razorpay_payment_id", "razorpay_signature", "payment_method")
+        base = {key: value for key, value in filtered.items() if key in base_keys}
+        if base and base != filtered:
+            try:
+                return _run(base)
+            except Exception as e2:
+                app.logger.error(f"Donation base update failed for {order_id}: {e2}")
+        return []
+
+
 def record_donation_failure(order_id, reason="", payment_id=None, status="failed"):
     """Mark a pending donation as failed or cancelled and store the reason."""
     if not order_id:
         return False
+    failure_fields = donation_failure_fields(reason, payment_id, status)
+    existing = []
     try:
-        supabase.table("donations") \
-            .update(donation_failure_fields(reason, payment_id, status)) \
-            .eq("razorpay_order_id", order_id) \
-            .eq("status", "pending") \
-            .execute()
-        return True
+        existing = supabase.table("donations").select("id").eq("razorpay_order_id", order_id).limit(1).execute().data or []
     except Exception as e:
-        app.logger.warning(f"Could not record donation failure for {order_id}: {e}")
+        app.logger.warning(f"Donation failure lookup failed for {order_id}: {e}")
+    if not existing:
+        pending = dict(session.get(PENDING_DONATION_SESSION_KEY) or {}).get(str(order_id))
+        if pending:
+            pop_pending_donation(order_id)
+            now_iso = datetime.now(timezone.utc).isoformat()
+            payload = {
+                "user_id": pending.get("user_id"),
+                "razorpay_order_id": order_id,
+                "razorpay_payment_id": payment_id or "",
+                "amount": max(int(pending.get("amount") or 0), 1),
+                "currency": pending.get("currency") or "INR",
+                "payment_method": pending.get("payment_method") or "cashfree",
+                "name": pending.get("name") or "",
+                "email": pending.get("email") or "",
+                "phone": pending.get("phone") or "",
+                "address": pending.get("address") or "",
+                "purpose_type": pending.get("purpose_type") or "self",
+                "purpose_id": pending.get("purpose_id") or "",
+                "purpose_label": pending.get("purpose_label") or "Think.4U Donation",
+                "donation_ref": pending.get("donation_ref"),
+                "donation_number": pending.get("donation_number"),
+                "created_at": pending.get("created_at") or now_iso,
+            }
+            payload.update(failure_fields)
+            if insert_donation_record(payload):
+                return True
+    update_donation_record(order_id, failure_fields, only_pending=True)
+    return True
+
+
+def remember_pending_donation(order_id, record):
+    """Store short-lived order details in the session so a paid order can be recovered."""
+    if not order_id:
+        return
+    pending = dict(session.get(PENDING_DONATION_SESSION_KEY) or {})
+    pending[str(order_id)] = record
+    if len(pending) > 3:
+        for old_key in list(pending.keys())[:-3]:
+            pending.pop(old_key, None)
+    session[PENDING_DONATION_SESSION_KEY] = pending
+
+
+def pop_pending_donation(order_id):
+    pending = dict(session.get(PENDING_DONATION_SESSION_KEY) or {})
+    record = pending.pop(str(order_id), None)
+    session[PENDING_DONATION_SESSION_KEY] = pending
+    return record or {}
+
+
+def can_recover_donation(order_id, verification_result, user=None):
+    """Allow recovery only when the paid order belongs to the logged-in donor."""
+    pending = session.get(PENDING_DONATION_SESSION_KEY) or {}
+    if str(order_id) in pending:
+        return True
+    if not user or not getattr(user, "is_authenticated", False):
         return False
+    raw_response = verification_result.get("raw_response") or {}
+    customer = raw_response.get("customer_details") or {}
+    order_email = normalize_email(customer.get("customer_email", ""))
+    user_email = normalize_email(getattr(user, "email", "") or "")
+    if order_email and user_email and order_email == user_email:
+        return True
+    customer_id = str(customer.get("customer_id") or "")
+    return bool(customer_id and customer_id == str(getattr(user, "id", "")))
+
+
+def build_paid_donation_payload(order_id, verification_result, payment_id, signature, gw):
+    """Rebuild a missing donation row from the verified gateway data and session."""
+    raw_response = verification_result.get("raw_response") or {}
+    customer = raw_response.get("customer_details") or {}
+    pending = pop_pending_donation(order_id)
+    user = current_user if current_user.is_authenticated else None
+    now_iso = datetime.now(timezone.utc).isoformat()
+    email = (
+        pending.get("email")
+        or normalize_email(customer.get("customer_email", ""))
+        or (getattr(user, "email", "") or "")
+    )
+    user_id = pending.get("user_id") or (current_db_user_id() if user else None)
+    try:
+        px_amount = int(round(float(raw_response.get("order_amount") or 0) * 100))
+    except Exception:
+        px_amount = 0
+    amount_paise = pending.get("amount") or verification_result.get("amount_paise") or px_amount or 0
+    donation_ref = pending.get("donation_ref")
+    donation_number = pending.get("donation_number")
+    if not donation_ref:
+        try:
+            donation_ref, donation_number = make_donation_ref(user_id=user_id, email=email)
+        except Exception:
+            donation_ref, donation_number = None, None
+    final_payment_id = verification_result.get("payment_id") or payment_id or f"{gw.gateway_id}_{order_id}"
+    payment_method_label = verification_result.get("payment_method") or gw.gateway_name
+    return {
+        "user_id": user_id,
+        "razorpay_order_id": order_id,
+        "razorpay_payment_id": final_payment_id,
+        "razorpay_signature": signature or f"{gw.gateway_id}_verified",
+        "amount": max(int(amount_paise or 0), 1),
+        "currency": pending.get("currency") or raw_response.get("order_currency") or "INR",
+        "status": "pending",
+        "payment_method": payment_method_label,
+        "name": pending.get("name") or clean_text(customer.get("customer_name", ""), 100) or (getattr(user, "name", "") or "Donor"),
+        "email": email or (getattr(user, "email", "") or "donor@think4u.org"),
+        "phone": pending.get("phone") or clean_text(customer.get("customer_phone", ""), 20) or (getattr(user, "phone", "") or ""),
+        "address": pending.get("address") or (getattr(user, "address", "") or ""),
+        "purpose_type": pending.get("purpose_type") or "self",
+        "purpose_id": pending.get("purpose_id") or "",
+        "purpose_label": pending.get("purpose_label") or clean_text(raw_response.get("order_note", ""), 200) or "Think.4U Donation",
+        "donation_ref": donation_ref,
+        "donation_number": donation_number,
+        "created_at": pending.get("created_at") or now_iso,
+        "updated_at": now_iso,
+    }
+
+
+def build_webhook_donation_payload(order_id, res, gw):
+    """Build a missing donation row from a verified Cashfree webhook payload."""
+    raw = res.get("raw_data") or {}
+    data = raw.get("data") or {}
+    order_data = data.get("order") or {}
+    payment_data = data.get("payment") or {}
+    customer = data.get("customer_details") or {}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    email = normalize_email(customer.get("customer_email", ""))
+    try:
+        amount_paise = int(round(float(order_data.get("order_amount") or 0) * 100))
+    except Exception:
+        amount_paise = 0
+    payment_id = str(payment_data.get("cf_payment_id") or res.get("payment_id") or "")
+    pay_method = clean_text(payment_data.get("payment_group", ""), 40)
+    method_label = f"{gw.gateway_name} ({pay_method})" if pay_method and pay_method.lower() != gw.gateway_name.lower() else gw.gateway_name
+    user_id = None
+    if email:
+        try:
+            user_resp = supabase.table("users").select("id").eq("email", email).limit(1).execute()
+            user_row = (user_resp.data or [None])[0]
+            if user_row:
+                user_id = user_row.get("id")
+        except Exception:
+            user_id = None
+    donation_ref, donation_number = None, None
+    try:
+        donation_ref, donation_number = make_donation_ref(user_id=user_id, email=email)
+    except Exception:
+        pass
+    return {
+        "user_id": user_id,
+        "razorpay_order_id": order_id,
+        "razorpay_payment_id": payment_id,
+        "amount": max(amount_paise, 1),
+        "currency": order_data.get("order_currency") or "INR",
+        "status": "pending",
+        "payment_method": method_label,
+        "name": clean_text(customer.get("customer_name", ""), 100) or "Donor",
+        "email": email or "donor@think4u.org",
+        "phone": clean_text(customer.get("customer_phone", ""), 20),
+        "purpose_type": "self",
+        "purpose_label": clean_text(order_data.get("order_note", ""), 200) or "Think.4U Donation",
+        "donation_ref": donation_ref,
+        "donation_number": donation_number,
+        "created_at": order_data.get("created_at") or now_iso,
+        "updated_at": now_iso,
+    }
 
 
 def expire_stale_pending_donations(user_id=None, email=None):
@@ -3103,6 +3340,7 @@ def create_order():
         "email": normalize_email(data.get("email", "")) or "donor@think4u.org",
         "phone": clean_text(data.get("phone", ""), 20),
         "address": clean_text(data.get("address", ""), 200),
+        "user_id": current_db_user_id() if current_user.is_authenticated else None,
     }
     notes = {
         "purpose": clean_text(data.get("purpose_label", "Think.4U Donation"), 80),
@@ -3135,7 +3373,8 @@ def create_order():
     # Persist a pending donation record in the DB
     donation_ref = None
     try:
-        user_id = current_db_user_id() if current_user.is_authenticated else None
+        donation_number = None
+        user_id = donor.get("user_id")
         donation_ref, donation_number = make_donation_ref(user_id=user_id, email=donor["email"])
         now_iso = datetime.now(timezone.utc).isoformat()
         insert_data = {
@@ -3158,7 +3397,25 @@ def create_order():
         }
         if user_id is not None:
             insert_data["user_id"] = user_id
-        supabase.table("donations").insert(insert_data).execute()
+        created = insert_donation_record(insert_data)
+        if not created:
+            app.logger.warning(f"Pending donation was not saved for order {order['order_id']}; it will be created on payment success.")
+        remember_pending_donation(order["order_id"], {
+            "user_id": user_id,
+            "name": donor["name"],
+            "email": donor["email"],
+            "phone": donor.get("phone", ""),
+            "address": donor.get("address", ""),
+            "amount": amount_paise,
+            "currency": order.get("currency", "INR"),
+            "purpose_type": notes.get("purpose_type", "self"),
+            "purpose_id": clean_text(data.get("purpose_id", ""), 80),
+            "purpose_label": notes.get("purpose", "Think.4U Donation"),
+            "donation_ref": donation_ref,
+            "donation_number": donation_number,
+            "created_at": now_iso,
+            "payment_method": gateway_name,
+        })
     except Exception as db_err:
         app.logger.warning(f"Could not persist pending donation record: {db_err}")
 
@@ -3255,8 +3512,22 @@ def payment_success_redirect():
         existing_donation = (existing_response.data or [None])[0]
 
         if not existing_donation:
-            flash("Donation record not found.", "error")
-            return redirect(url_for("donate") if current_user.is_authenticated else url_for("index"))
+            # The payment is verified, but the pending row was not saved earlier.
+            # Rebuild it from the verified Cashfree data and the logged-in donor.
+            recovered = None
+            if can_recover_donation(order_id, verification_result, current_user):
+                recovered_payload = build_paid_donation_payload(
+                    order_id, verification_result, payment_id, signature, gw
+                )
+                recovered = insert_donation_record(recovered_payload)
+            if not recovered:
+                app.logger.error(f"Paid order {order_id} has no donation record and recovery failed.")
+                flash(
+                    f"Payment received, but the donation record could not be saved. Please contact support with order ID {order_id}.",
+                    "warning",
+                )
+                return redirect(url_for("dashboard") if current_user.is_authenticated else url_for("index"))
+            existing_donation = recovered
 
         # SECURITY CHECK: Verify amount paid matches expected amount (prevents amount tampering)
         verified_amount_paise = verification_result.get("amount_paise")
@@ -3273,30 +3544,28 @@ def payment_success_redirect():
 
         payment_method_label = verification_result.get("payment_method") or gw.gateway_name
         now_iso = datetime.now(timezone.utc).isoformat()
-        response = supabase.table("donations") \
-            .update({
-                "razorpay_payment_id": final_payment_id,
-                "razorpay_signature": signature or f"{gw.gateway_id}_verified",
-                "status": "paid",
+        updated_rows = update_donation_record(order_id, {
+            "razorpay_payment_id": final_payment_id,
+            "razorpay_signature": signature or f"{gw.gateway_id}_verified",
+            "status": "paid",
+            "payment_method": payment_method_label,
+            "failure_reason": None,
+            "paid_at": now_iso,
+            "verified_at": now_iso,
+            "updated_at": now_iso,
+            "gateway_response": {
+                "gateway": gw.gateway_id,
+                "status": verification_result.get("status") or "PAID",
+                "order_id": order_id,
+                "payment_id": final_payment_id,
+                "amount_paise": verified_amount_paise,
                 "payment_method": payment_method_label,
-                "failure_reason": None,
-                "paid_at": now_iso,
-                "verified_at": now_iso,
-                "updated_at": now_iso,
-                "gateway_response": {
-                    "gateway": gw.gateway_id,
-                    "status": verification_result.get("status") or "PAID",
-                    "order_id": order_id,
-                    "payment_id": final_payment_id,
-                    "amount_paise": verified_amount_paise,
-                    "payment_method": payment_method_label,
-                },
-            }) \
-            .eq("razorpay_order_id", order_id) \
-            .execute()
+            },
+        })
 
-        if response.data:
-            donation = response.data[0]
+        if updated_rows:
+            pop_pending_donation(order_id)
+            donation = updated_rows[0]
             if not was_already_paid:
                 try:
                     apply_paid_donation_effects(donation)
@@ -3373,37 +3642,50 @@ def payment_webhook():
     if order_id and status == "PAID":
         try:
             existing = supabase.table("donations").select("*").eq("razorpay_order_id", order_id).limit(1).execute()
-            if existing.data:
-                donation = existing.data[0]
-                if donation.get("status") != "paid":
-                    now_iso = datetime.now(timezone.utc).isoformat()
-                    paid_fields = {
-                        "razorpay_payment_id": payment_id,
-                        "status": "paid",
-                        "payment_method": gw.gateway_name,
-                        "failure_reason": None,
-                        "paid_at": now_iso,
-                        "verified_at": now_iso,
-                        "updated_at": now_iso,
-                        "gateway_response": {
-                            "gateway": gw.gateway_id,
-                            "status": "PAID",
-                            "order_id": order_id,
-                            "payment_id": payment_id,
-                            "event_type": res.get("event_type") or "PAYMENT_SUCCESS",
-                        },
-                    }
-                    supabase.table("donations").update(paid_fields).eq("razorpay_order_id", order_id).execute()
-                    donation.update(paid_fields)
-                    try:
-                        apply_paid_donation_effects(donation)
-                    except Exception as e:
-                        app.logger.warning(f"Webhook side effects skipped: {e}")
-                    send_donation_receipt_email_if_needed(donation)
+            donation = (existing.data or [None])[0]
+            if not donation:
+                donation = insert_donation_record(build_webhook_donation_payload(order_id, res, gw))
+            if donation and donation.get("status") != "paid":
+                now_iso = datetime.now(timezone.utc).isoformat()
+                paid_fields = {
+                    "razorpay_payment_id": payment_id,
+                    "status": "paid",
+                    "payment_method": gw.gateway_name,
+                    "failure_reason": None,
+                    "paid_at": now_iso,
+                    "verified_at": now_iso,
+                    "updated_at": now_iso,
+                    "gateway_response": {
+                        "gateway": gw.gateway_id,
+                        "status": "PAID",
+                        "order_id": order_id,
+                        "payment_id": payment_id,
+                        "event_type": res.get("event_type") or "PAYMENT_SUCCESS",
+                    },
+                }
+                updated_rows = update_donation_record(order_id, paid_fields)
+                donation = updated_rows[0] if updated_rows else {**donation, **filter_donation_fields(paid_fields)}
+                try:
+                    apply_paid_donation_effects(donation)
+                except Exception as e:
+                    app.logger.warning(f"Webhook side effects skipped: {e}")
+                send_donation_receipt_email_if_needed(donation)
         except Exception as e:
             app.logger.error(f"Webhook processing error: {e}")
             return jsonify({"error": "Processing failed"}), 500
     elif order_id and status in ("FAILED", "CANCELLED", "EXPIRED"):
+        try:
+            existing = supabase.table("donations").select("id").eq("razorpay_order_id", order_id).limit(1).execute()
+            if not existing.data:
+                failed_payload = build_webhook_donation_payload(order_id, res, gw)
+                failed_payload.update(donation_failure_fields(
+                    res.get("error") or res.get("event_type") or "Payment failed",
+                    payment_id=payment_id,
+                    status=status.lower(),
+                ))
+                insert_donation_record(failed_payload)
+        except Exception as e:
+            app.logger.warning(f"Webhook failed-donation record skipped: {e}")
         record_donation_failure(
             order_id,
             res.get("error") or res.get("event_type") or "Payment failed",

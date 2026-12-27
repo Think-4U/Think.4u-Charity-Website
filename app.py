@@ -664,7 +664,7 @@ def ensure_meeting_settings_defaults(settings_dict=None):
 
 
 import psycopg2
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import RealDictCursor, Json as PgJson
 
 def get_db_connection():
     db_url = os.getenv("DATABASE_URL")
@@ -2431,7 +2431,13 @@ def _atomic_donation_update(donation_id, fields, condition_sql, log_label):
     if not all(re.fullmatch(r"[a-z_][a-z0-9_]*", c) for c in cols):
         return []
     set_sql = ", ".join(f'"{col}" = %s' for col in cols)
-    params = [filtered[col] for col in cols] + [db_id(donation_id)]
+    params = []
+    for col in cols:
+        value = filtered[col]
+        if isinstance(value, (dict, list)):
+            value = PgJson(value)
+        params.append(value)
+    params.append(db_id(donation_id))
     sql = (
         f"UPDATE public.donations SET {set_sql} "
         f"WHERE id = %s AND {condition_sql} RETURNING *"

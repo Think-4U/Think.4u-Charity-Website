@@ -218,9 +218,19 @@ class FakeDB:
     def table(self, name):
         return FakeQuery(self, name)
 
+    def _adapt_sql_params(self, params):
+        """Reject parameters psycopg2 cannot adapt, such as raw dicts for JSONB."""
+        import psycopg2.extensions as pg_ext
+        from psycopg2.extras import Json as PgJson
+        adapted = []
+        for param in params:
+            pg_ext.adapt(param)
+            adapted.append(json.dumps(param.adapted) if isinstance(param, PgJson) else param)
+        return adapted
+
     def execute_sql(self, sql, params=None):
         s = re.sub(r"\s+", " ", sql).strip()
-        params = list(params or [])
+        params = self._adapt_sql_params(list(params or []))
         with self.lock:
             if "FROM information_schema.columns" in s:
                 table = params[0] if params else ""
@@ -714,6 +724,209 @@ class PaymentSafetyTests(unittest.TestCase):
         finally:
             app_module.get_active_gateway = original_gateway
             app_module.apply_paid_donation_effects = original_effects
+
+    def _assert_psycopg2_rejects_raw_dict(self):
+        import psycopg2.extensions as pg_ext
+        with self.assertRaises(Exception):
+            pg_ext.adapt({"gateway": "cashfree"})
+
+    def test_donation_4_webhook_settlement_with_jsonb_gateway_response(self):
+        # Reproduces production failure: donation 4 pending, payment attempt 10
+        # saved as SUCCESS, then both Cashfree success webhooks fail because
+        # raw dict gateway_response could not be adapted by psycopg2.
+        self._assert_psycopg2_rejects_raw_dict()
+        order_id = "CF_1798357140_39845297"
+        payment_id = "7387809979"
+        self.fake.add_donation(
+            id=4,
+            amount=100,
+            currency="INR",
+            status="pending",
+            email="",
+            razorpay_order_id=order_id,
+            cf_order_id=order_id,
+            cf_payment_id=None,
+            razorpay_payment_id=None,
+            purpose_type="self",
+        )
+        self.fake.payment_attempts.append({
+            "id": 10,
+            "donation_id": 4,
+            "gateway": "cashfree",
+            "order_id": order_id,
+            "cf_payment_id": payment_id,
+            "payment_status": "SUCCESS",
+            "payment_amount_paise": 100,
+            "payment_currency": "INR",
+        })
+        self.fake._ids["payment_attempts"] = 10
+        effects = []
+
+        class FakeGateway:
+            gateway_id = "cashfree"
+            gateway_name = "Cashfree"
+
+            def __init__(self, result):
+                self.result = result
+
+            def verify_webhook(self, headers, raw_body):
+                return dict(self.result)
+
+        base_result = {
+            "verified": True,
+            "is_health_alert": False,
+            "order_id": order_id,
+            "payment_id": payment_id,
+            "payment_status": "SUCCESS",
+            "status": "PAID",
+            "event_type": "PAYMENT_SUCCESS_WEBHOOK",
+            "event_time": "2026-12-27T10:00:00Z",
+            "webhook_version": "2023-08-01",
+            "webhook_attempt": 1,
+            "idempotency_key": "",
+            "order_amount_paise": 100,
+            "order_currency": "INR",
+            "payment_amount_paise": 100,
+            "payment_currency": "INR",
+            "payment_group": "upi",
+            "payment_message": "",
+            "bank_reference": "",
+            "payment_time": "2026-12-27T10:00:00Z",
+            "raw_data": {"type": "PAYMENT_SUCCESS_WEBHOOK"},
+            "error": None,
+        }
+        original_gateway = app_module.get_active_gateway
+        original_effects = app_module.apply_paid_donation_effects
+        original_receipt = app_module.send_donation_receipt_email_if_needed
+        app_module.apply_paid_donation_effects = lambda donation: effects.append(donation.get("id"))
+        app_module.send_donation_receipt_email_if_needed = lambda donation: False
+        try:
+            app_module.get_active_gateway = lambda *_a, **_k: FakeGateway(base_result)
+            client = app_module.app.test_client()
+            response = client.post(
+                "/payment-webhook",
+                data=json.dumps({"type": "PAYMENT_SUCCESS_WEBHOOK"}),
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(self.fake.donations[4]["status"], "paid")
+            self.assertEqual(self.fake.donations[4]["cf_payment_id"], payment_id)
+            self.assertEqual(self.fake.donations[4]["razorpay_payment_id"], payment_id)
+            self.assertEqual(len(self.fake.donations), 1)
+            self.assertEqual(len(self.fake.payment_attempts), 1)
+            self.assertEqual(self.fake.payment_attempts[0]["id"], 10)
+            self.assertEqual(effects, [4])
+            saved_summary = json.loads(self.fake.donations[4]["gateway_response"])
+            self.assertEqual(saved_summary["order_id"], order_id)
+            self.assertEqual(saved_summary["cf_payment_id"], payment_id)
+            self.assertEqual(saved_summary["order_amount_paise"], 100)
+            self.assertEqual(saved_summary["payment_amount_paise"], 100)
+            self.assertEqual(saved_summary["order_currency"], "INR")
+            self.assertEqual(saved_summary["payment_currency"], "INR")
+
+            # Second webhook (PAYMENT_CHARGES_WEBHOOK) must succeed without
+            # creating a second settlement, notification, or payment attempt.
+            charges_result = dict(base_result)
+            charges_result.update({
+                "event_type": "PAYMENT_CHARGES_WEBHOOK",
+                "event_time": "2026-12-27T10:00:05Z",
+                "raw_data": {"type": "PAYMENT_CHARGES_WEBHOOK"},
+            })
+            app_module.get_active_gateway = lambda *_a, **_k: FakeGateway(charges_result)
+            response = client.post(
+                "/payment-webhook",
+                data=json.dumps({"type": "PAYMENT_CHARGES_WEBHOOK"}),
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(self.fake.donations[4]["status"], "paid")
+            self.assertEqual(len(self.fake.donations), 1)
+            self.assertEqual(len(self.fake.payment_attempts), 1)
+            self.assertEqual(effects, [4])
+            self.assertEqual(len(self.fake.webhook_events), 2)
+            self.assertEqual(
+                [event.get("processing_status") for event in self.fake.webhook_events],
+                ["processed", "processed"],
+            )
+        finally:
+            app_module.get_active_gateway = original_gateway
+            app_module.apply_paid_donation_effects = original_effects
+            app_module.send_donation_receipt_email_if_needed = original_receipt
+
+    def test_return_url_uses_same_jsonb_safe_transition(self):
+        order_id = "CF_RETURN_1"
+        payment_id = "7387809979"
+        self.fake.add_donation(
+            id=5,
+            amount=100,
+            currency="INR",
+            status="pending",
+            email="",
+            razorpay_order_id=order_id,
+            cf_order_id=order_id,
+            cf_payment_id=None,
+            razorpay_payment_id=None,
+            purpose_type="self",
+        )
+        effects = []
+        transition_calls = []
+
+        class FakeGateway:
+            gateway_id = "cashfree"
+            gateway_name = "Cashfree"
+
+            def is_configured(self):
+                return True
+
+            def verify_payment(self, payload):
+                return {
+                    "verified": True,
+                    "status": "PAID",
+                    "order_id": order_id,
+                    "payment_id": payment_id,
+                    "amount_paise": 100,
+                    "order_currency": "INR",
+                    "payment_amount_paise": 100,
+                    "payment_currency": "INR",
+                    "payment_method": "Cashfree (upi)",
+                    "payment_group": "upi",
+                    "bank_reference": "",
+                    "payment_time": "2026-12-27T10:00:00Z",
+                    "payments": [],
+                    "raw_response": {},
+                    "error": None,
+                }
+
+        original_gateway = app_module.get_active_gateway
+        original_effects = app_module.apply_paid_donation_effects
+        original_receipt = app_module.send_donation_receipt_email_if_needed
+        original_transition = app_module.transition_donation_to_paid
+
+        def spy_transition(donation_id, fields):
+            transition_calls.append(donation_id)
+            return original_transition(donation_id, fields)
+
+        app_module.get_active_gateway = lambda *_a, **_k: FakeGateway()
+        app_module.apply_paid_donation_effects = lambda donation: effects.append(donation.get("id"))
+        app_module.send_donation_receipt_email_if_needed = lambda donation: False
+        app_module.transition_donation_to_paid = spy_transition
+        try:
+            client = app_module.app.test_client()
+            response = client.get(f"/payment-success?order_id={order_id}&gateway=cashfree")
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(self.fake.donations[5]["status"], "paid")
+            self.assertEqual(self.fake.donations[5]["cf_payment_id"], payment_id)
+            self.assertEqual(transition_calls, [5])
+            self.assertEqual(effects, [5])
+            self.assertEqual(len(self.fake.payment_attempts), 0)
+            saved_summary = json.loads(self.fake.donations[5]["gateway_response"])
+            self.assertEqual(saved_summary["order_id"], order_id)
+            self.assertEqual(saved_summary["currency"], "INR")
+        finally:
+            app_module.get_active_gateway = original_gateway
+            app_module.apply_paid_donation_effects = original_effects
+            app_module.send_donation_receipt_email_if_needed = original_receipt
+            app_module.transition_donation_to_paid = original_transition
 
     def test_webhook_and_return_simultaneous_transition(self):
         self.fake.add_donation(id=1, status="pending", user_id=2, email="")

@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% block title %}Cloth Drive - Clothing Collection &amp; Distribution | Think.4U Charitable Trust{% endblock %}
+{% block meta_description %}Cloth Drive by Think.4U Charitable Trust: collecting wearable clothes in good condition, sorting and organising them, and distributing them to people in need. Learn how to donate or volunteer.{% endblock %}
+
+{% block extra_css %}
+<style>
+    .program-hero {
+        background: linear-gradient(135deg, #042f2e 0%, #0b4f4a 50%, #115e59 100%);
+        color: white;
+        position: relative;
+        overflow: hidden;
+    }
+    .program-hero::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 80% 20%, rgba(45, 212, 191, 0.22), transparent 50%);
+        pointer-events: none;
+    }
+    .card-surface {
+        background: #ffffff;
+        border: 1px solid rgba(75, 38, 24, 0.1);
+        border-radius: 1.25rem;
+        box-shadow: 0 8px 24px rgba(53, 28, 18, 0.05);
+        transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .card-surface:hover {
+        transform: translateY(-4px);
+        box-shadow: 0 16px 36px rgba(53, 28, 18, 0.1);
+        border-color: rgba(213, 141, 75, 0.4);
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="bg-[#fcf8f3] min-h-screen text-[#24120b]">
+
+    <!-- HERO SECTION -->
+    <section class="program-hero py-16 sm:py-20 px-4 text-center">
+        <div class="max-w-5xl mx-auto relative z-10">
+            <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider bg-teal-400/20 text-teal-200 border border-teal-300/30 mb-4">
+                <i data-lucide="shirt" class="w-4 h-4"></i> Think.4U Charitable Trust &bull; Cloth Drive
+            </span>
+            <h1 class="text-4xl sm:text-6xl font-black tracking-tight text-white mb-4">
+                Cloth <span class="text-teal-300">Drive</span>
+            </h1>
+            <p class="text-xl sm:text-2xl font-semibold text-teal-200/95 italic mb-4">
+                &ldquo;A wearable shirt can still be someone&rsquo;s everyday comfort.&rdquo;
+            </p>
+            <p class="max-w-3xl mx-auto text-base sm:text-lg text-white/85 leading-relaxed">
+                A practical initiative to collect wearable clothes in good condition, sort them with care, and share them with people who need them.
+            </p>
+
+            <div class="flex flex-wrap justify-center gap-4 mt-8">
+                <a href="#join" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-teal-400 hover:bg-teal-300 text-[#042f2e] font-black shadow-lg transition">
+                    <i data-lucide="hand-heart" class="w-5 h-5"></i> Donate Clothes
+                </a>
+                <a href="{{ url_for('programs_overview') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/20 backdrop-blur-sm transition">
+                    <i data-lucide="layers" class="w-5 h-5"></i> All Programs
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- SUB NAVIGATION PILL BAR -->
+    <section class="sticky top-[78px] z-40 bg-[#f4eadf]/95 backdrop-blur-md border-y border-[#e2cdb9] shadow-sm py-3 px-4">
+        <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-xs sm:text-sm font-semibold">
+            <a href="{{ url_for('programs_overview') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="layers" class="w-4 h-4 text-amber-700"></i> All Programs
+            </a>
+            <a href="{{ url_for('food_drive') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="utensils" class="w-4 h-4 text-amber-700"></i> Food Drive
+            </a>
+            <a href="{{ url_for('cloth_drive') }}" class="px-4 py-2 rounded-xl bg-teal-700 text-white shadow-sm flex items-center gap-1.5 font-bold">
+                <i data-lucide="shirt" class="w-4 h-4"></i> Cloth Drive
+            </a>
+            <a href="{{ url_for('mission_hunger') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-blue-900 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="heart-handshake" class="w-4 h-4 text-blue-800"></i> Mission Hunger
+            </a>
+        </div>
+    </section>
+
+    <!-- MAIN CONTENT CONTAINER -->
+    <div class="max-w-6xl mx-auto px-4 py-12 sm:py-16 space-y-16">
+
+        <!-- 1. PURPOSE / SHORT DESCRIPTION -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div class="lg:col-span-7 space-y-5">
+                <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-teal-100 text-teal-900 border border-teal-300">
+                    <i data-lucide="target" class="w-3.5 h-3.5"></i> About the Program
+                </div>
+                <h2 class="text-3xl sm:text-4xl font-black text-slate-900 leading-tight">
+                    Passing On Clothes That Are Still Useful
+                </h2>
+                <p class="text-slate-700 leading-relaxed">
+                    The <strong>Cloth Drive</strong> is a simple initiative by Think.4U Charitable Trust. Many of us have clothes at home that we no longer use but that are still clean and wearable. This program helps pass those clothes on to people who need them.
+                </p>
+                <p class="text-slate-700 leading-relaxed">
+                    Donated clothes are checked, sorted, and organised before distribution. The aim is to make giving easy and to make sure the clothes reach people with dignity and care.
+                </p>
+            </div>
+            <div class="lg:col-span-5">
+                <div class="card-surface p-6 space-y-3">
+                    <h3 class="text-sm font-bold uppercase tracking-wider text-teal-800">At a Glance</h3>
+                    <ul class="space-y-2 text-sm text-slate-700">
+                        <li class="flex items-start gap-2"><i data-lucide="shirt" class="w-4 h-4 text-teal-700 mt-0.5"></i> Collection of wearable clothes in good condition</li>
+                        <li class="flex items-start gap-2"><i data-lucide="list-checks" class="w-4 h-4 text-teal-700 mt-0.5"></i> Sorting and organising of donated clothes</li>
+                        <li class="flex items-start gap-2"><i data-lucide="hand-heart" class="w-4 h-4 text-teal-700 mt-0.5"></i> Distribution to people in need</li>
+                        <li class="flex items-start gap-2"><i data-lucide="users" class="w-4 h-4 text-teal-700 mt-0.5"></i> Open to public participation and volunteering</li>
+                    </ul>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. OBJECTIVES -->
+        <section class="card-surface p-8 sm:p-10">
+            <div class="text-center max-w-3xl mx-auto mb-8">
+                <span class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-teal-100 text-teal-900 border border-teal-300 mb-2">
+                    <i data-lucide="check-circle" class="w-3.5 h-3.5"></i> Objectives
+                </span>
+                <h2 class="text-3xl font-black text-slate-900">What the Cloth Drive Aims to Do</h2>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-teal-500/15 text-teal-800 flex items-center justify-center">
+                        <i data-lucide="shirt" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Put Usable Clothes to Good Use</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Encourage people to pass on unused but usable clothes instead of leaving them unused at home.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-teal-500/15 text-teal-800 flex items-center justify-center">
+                        <i data-lucide="users" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Support People in Need</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Share wearable clothing with individuals and families who need practical support.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-teal-500/15 text-teal-800 flex items-center justify-center">
+                        <i data-lucide="list-checks" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Organise Donations Properly</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Sort clothes by size, type, and condition so they are easy to distribute and respect the people who receive them.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-teal-500/15 text-teal-800 flex items-center justify-center">
+                        <i data-lucide="leaf" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Reduce Waste</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Give good clothes a second use and reduce the amount of usable clothing that is thrown away.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. ACTIVITIES -->
+        <section class="card-surface p-8 sm:p-10">
+            <div class="text-center max-w-3xl mx-auto mb-8">
+                <span class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-teal-100 text-teal-900 border border-teal-300 mb-2">
+                    <i data-lucide="list-checks" class="w-3.5 h-3.5"></i> Activities
+                </span>
+                <h2 class="text-3xl font-black text-slate-900">What Happens During a Cloth Drive</h2>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
+                        <i data-lucide="package" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">1. Collecting Clothes</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        We welcome clean, wearable clothes in good condition, such as shirts, trousers, sarees, dresses, sweaters, and children&rsquo;s clothing.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
+                        <i data-lucide="list-checks" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">2. Sorting and Organising</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Volunteers check the donated clothes, sort them by type and size, and pack them neatly for distribution.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
+                        <i data-lucide="hand-heart" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">3. Distribution</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Sorted clothes are handed over to people in need, with the help of volunteers and local contacts.
+                    </p>
+                </div>
+            </div>
+
+            <div class="mt-6 p-4 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 leading-relaxed">
+                <strong>Please note:</strong> We only accept clothes that are washed, dry, and in wearable condition. Please do not donate torn, stained, or unusable items. Contact us before bringing a large collection so we can plan the pickup or drop-off.
+            </div>
+        </section>
+
+        <!-- 4. CALL TO ACTION -->
+        <section id="join" class="p-8 sm:p-12 rounded-3xl bg-gradient-to-br from-[#24120b] via-[#3a170b] to-[#24120b] text-white shadow-2xl relative overflow-hidden">
+            <div class="max-w-3xl mx-auto text-center space-y-5 relative z-10">
+                <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider bg-teal-400/20 text-teal-200 border border-teal-300/30">
+                    <i data-lucide="hand-heart" class="w-4 h-4"></i> Get Involved
+                </span>
+                <h2 class="text-3xl sm:text-4xl font-black text-white">Support the Cloth Drive</h2>
+                <p class="text-slate-200 text-base sm:text-lg leading-relaxed">
+                    Donate unused but usable clothes, help sort and pack them, or volunteer during a distribution. If you would like to organise a collection in your apartment, school, college, or workplace, please contact us.
+                </p>
+                <div class="flex flex-wrap justify-center gap-4 pt-4">
+                    <a href="{{ url_for('contact') }}?subject=Cloth+Drive+Inquiry" class="px-8 py-3.5 rounded-xl bg-teal-400 hover:bg-teal-300 text-[#042f2e] font-black shadow-lg transition flex items-center gap-2 text-base">
+                        <i data-lucide="send" class="w-5 h-5"></i> Contact Us About the Cloth Drive
+                    </a>
+                    <a href="{{ url_for('volunteer') }}" class="px-6 py-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold border border-white/30 transition flex items-center gap-2 text-base">
+                        <i data-lucide="users" class="w-5 h-5"></i> Volunteer
+                    </a>
+                    <a href="{{ url_for('donate') }}" class="px-6 py-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold border border-white/30 transition flex items-center gap-2 text-base">
+                        <i data-lucide="heart" class="w-5 h-5"></i> Donate
+                    </a>
+                </div>
+                <p class="text-xs text-white/60 uppercase tracking-wider pt-2">
+                    A Program by Think.4U Charitable Trust &bull; Love in action, care with compassion.
+                </p>
+            </div>
+        </section>
+
+    </div>
+</div>
+{% endblock %}

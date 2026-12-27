@@ -3300,6 +3300,22 @@ def mission_hunger():
     return render_template("mission_hunger.html")
 
 
+@app.route("/food-drive")
+@app.route("/food_drive")
+@app.route("/programs/food-drive")
+def food_drive():
+    """Food Drive: collection and distribution of food and essential grocery items."""
+    return render_template("food_drive.html")
+
+
+@app.route("/cloth-drive")
+@app.route("/cloth_drive")
+@app.route("/programs/cloth-drive")
+def cloth_drive():
+    """Cloth Drive: collection, sorting and distribution of wearable clothes."""
+    return render_template("cloth_drive.html")
+
+
 @app.route("/partners", methods=["GET", "POST"])
 @app.route("/programs/partners", methods=["GET", "POST"])
 def partners():

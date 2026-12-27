@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Our Programs &amp; Social Initiatives - Think.4U Charitable Trust{% endblock %}
-{% block meta_description %}Explore Think.4U Charitable Trust programs: Entrepreneurship Mission, Campus Ambassadors, Rural School Renovation, Swasthya Healing Therapy, and SDG-aligned initiatives.{% endblock %}
+{% block meta_description %}Explore Think.4U Charitable Trust programs: Entrepreneurship Mission, Campus Ambassadors, Rural School Renovation, Swasthya Healing Therapy, Food Drive, Cloth Drive, and SDG-aligned initiatives.{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -79,6 +79,12 @@
                 <a href="{{ url_for('mission_hunger') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-lime-400/90 hover:bg-lime-300 text-[#071a4a] font-bold shadow-lg transition">
                     <i data-lucide="utensils" class="w-5 h-5"></i> Mission Hunger
                 </a>
+                <a href="{{ url_for('food_drive') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-[#2a1503] font-bold shadow-lg transition">
+                    <i data-lucide="package" class="w-5 h-5"></i> Food Drive
+                </a>
+                <a href="{{ url_for('cloth_drive') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-teal-500/90 hover:bg-teal-400 text-[#042f2e] font-bold shadow-lg transition">
+                    <i data-lucide="shirt" class="w-5 h-5"></i> Cloth Drive
+                </a>
                 <a href="{{ url_for('partners') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/20 backdrop-blur-sm transition">
                     <i data-lucide="handshake" class="w-5 h-5"></i> Our Partners
                 </a>
@@ -103,6 +109,12 @@
             </a>
             <a href="{{ url_for('mission_hunger') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-blue-900 border border-stone-300 transition flex items-center gap-1.5">
                 <i data-lucide="utensils" class="w-4 h-4 text-blue-800"></i> Mission Hunger
+            </a>
+            <a href="{{ url_for('food_drive') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="package" class="w-4 h-4 text-amber-700"></i> Food Drive
+            </a>
+            <a href="{{ url_for('cloth_drive') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-teal-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="shirt" class="w-4 h-4 text-teal-700"></i> Cloth Drive
             </a>
             <a href="{{ url_for('partners') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
                 <i data-lucide="handshake" class="w-4 h-4 text-amber-700"></i> Our Partners
@@ -348,7 +360,35 @@
                     </span>
                 </a>
 
-                <!-- 8. Digital Minds Project -->
+                <!-- 8. Food Drive -->
+                <a href="{{ url_for('food_drive') }}" class="block p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-amber-400 hover:shadow-md transition space-y-3 group">
+                    <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-800 flex items-center justify-center">
+                        <i data-lucide="package" class="w-5 h-5"></i>
+                    </div>
+                    <h4 class="font-bold text-slate-900 text-base group-hover:text-amber-800 transition">Food Drive &mdash; Food Collection &amp; Distribution</h4>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        Collecting food and essential grocery items and distributing them to underprivileged individuals and families who need assistance.
+                    </p>
+                    <span class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-md">
+                        Explore Food Drive <i data-lucide="arrow-right" class="w-3 h-3"></i>
+                    </span>
+                </a>
+
+                <!-- 9. Cloth Drive -->
+                <a href="{{ url_for('cloth_drive') }}" class="block p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-teal-400 hover:shadow-md transition space-y-3 group">
+                    <div class="w-10 h-10 rounded-xl bg-teal-500/15 text-teal-800 flex items-center justify-center">
+                        <i data-lucide="shirt" class="w-5 h-5"></i>
+                    </div>
+                    <h4 class="font-bold text-slate-900 text-base group-hover:text-teal-800 transition">Cloth Drive &mdash; Clothing Collection &amp; Distribution</h4>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        Collecting wearable clothes in good condition, sorting and organising them, and distributing them to people in need.
+                    </p>
+                    <span class="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-md">
+                        Explore Cloth Drive <i data-lucide="arrow-right" class="w-3 h-3"></i>
+                    </span>
+                </a>
+
+                <!-- 10. Digital Minds Project -->
                 <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 hover:border-amber-400 transition space-y-3">
                     <div class="w-10 h-10 rounded-xl bg-cyan-500/15 text-cyan-800 flex items-center justify-center">
                         <i data-lucide="laptop" class="w-5 h-5"></i>

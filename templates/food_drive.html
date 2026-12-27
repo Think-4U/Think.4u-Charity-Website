@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% block title %}Food Drive - Food Collection &amp; Distribution | Think.4U Charitable Trust{% endblock %}
+{% block meta_description %}Food Drive by Think.4U Charitable Trust: collecting food and essential grocery items and distributing them to underprivileged individuals and families. Learn how to contribute or volunteer.{% endblock %}
+
+{% block extra_css %}
+<style>
+    .program-hero {
+        background: linear-gradient(135deg, #2a1503 0%, #4a2708 50%, #6b3a0c 100%);
+        color: white;
+        position: relative;
+        overflow: hidden;
+    }
+    .program-hero::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 80% 20%, rgba(245, 158, 11, 0.25), transparent 50%);
+        pointer-events: none;
+    }
+    .card-surface {
+        background: #ffffff;
+        border: 1px solid rgba(75, 38, 24, 0.1);
+        border-radius: 1.25rem;
+        box-shadow: 0 8px 24px rgba(53, 28, 18, 0.05);
+        transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .card-surface:hover {
+        transform: translateY(-4px);
+        box-shadow: 0 16px 36px rgba(53, 28, 18, 0.1);
+        border-color: rgba(213, 141, 75, 0.4);
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="bg-[#fcf8f3] min-h-screen text-[#24120b]">
+
+    <!-- HERO SECTION -->
+    <section class="program-hero py-16 sm:py-20 px-4 text-center">
+        <div class="max-w-5xl mx-auto relative z-10">
+            <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-400/20 text-amber-200 border border-amber-300/30 mb-4">
+                <i data-lucide="utensils" class="w-4 h-4"></i> Think.4U Charitable Trust &bull; Food Drive
+            </span>
+            <h1 class="text-4xl sm:text-6xl font-black tracking-tight text-white mb-4">
+                Food <span class="text-amber-300">Drive</span>
+            </h1>
+            <p class="text-xl sm:text-2xl font-semibold text-amber-200/95 italic mb-4">
+                &ldquo;A simple meal shared is a kindness remembered.&rdquo;
+            </p>
+            <p class="max-w-3xl mx-auto text-base sm:text-lg text-white/85 leading-relaxed">
+                A practical initiative to collect food and essential grocery items and distribute them to people who need assistance in our communities.
+            </p>
+
+            <div class="flex flex-wrap justify-center gap-4 mt-8">
+                <a href="#join" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2a1503] font-black shadow-lg transition">
+                    <i data-lucide="hand-heart" class="w-5 h-5"></i> Contribute to the Food Drive
+                </a>
+                <a href="{{ url_for('programs_overview') }}" class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/20 backdrop-blur-sm transition">
+                    <i data-lucide="layers" class="w-5 h-5"></i> All Programs
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- SUB NAVIGATION PILL BAR -->
+    <section class="sticky top-[78px] z-40 bg-[#f4eadf]/95 backdrop-blur-md border-y border-[#e2cdb9] shadow-sm py-3 px-4">
+        <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-xs sm:text-sm font-semibold">
+            <a href="{{ url_for('programs_overview') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-amber-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="layers" class="w-4 h-4 text-amber-700"></i> All Programs
+            </a>
+            <a href="{{ url_for('food_drive') }}" class="px-4 py-2 rounded-xl bg-amber-700 text-white shadow-sm flex items-center gap-1.5 font-bold">
+                <i data-lucide="utensils" class="w-4 h-4"></i> Food Drive
+            </a>
+            <a href="{{ url_for('cloth_drive') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-teal-800 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="shirt" class="w-4 h-4 text-teal-700"></i> Cloth Drive
+            </a>
+            <a href="{{ url_for('mission_hunger') }}" class="px-4 py-2 rounded-xl bg-white/80 hover:bg-white text-slate-700 hover:text-blue-900 border border-stone-300 transition flex items-center gap-1.5">
+                <i data-lucide="heart-handshake" class="w-4 h-4 text-blue-800"></i> Mission Hunger
+            </a>
+        </div>
+    </section>
+
+    <!-- MAIN CONTENT CONTAINER -->
+    <div class="max-w-6xl mx-auto px-4 py-12 sm:py-16 space-y-16">
+
+        <!-- 1. PURPOSE / SHORT DESCRIPTION -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div class="lg:col-span-7 space-y-5">
+                <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300">
+                    <i data-lucide="target" class="w-3.5 h-3.5"></i> About the Program
+                </div>
+                <h2 class="text-3xl sm:text-4xl font-black text-slate-900 leading-tight">
+                    Collecting Food and Essentials for People Who Need Support
+                </h2>
+                <p class="text-slate-700 leading-relaxed">
+                    The <strong>Food Drive</strong> is a simple, practical initiative by Think.4U Charitable Trust. The idea is easy to understand: collect food and essential grocery items, and share them with underprivileged individuals and families who need assistance.
+                </p>
+                <p class="text-slate-700 leading-relaxed">
+                    Many families face days when a full meal is not certain. A food drive brings people together to help with basic needs in a direct and dignified way. Every contribution, big or small, is useful.
+                </p>
+            </div>
+            <div class="lg:col-span-5">
+                <div class="card-surface p-6 space-y-3">
+                    <h3 class="text-sm font-bold uppercase tracking-wider text-amber-800">At a Glance</h3>
+                    <ul class="space-y-2 text-sm text-slate-700">
+                        <li class="flex items-start gap-2"><i data-lucide="package" class="w-4 h-4 text-amber-700 mt-0.5"></i> Collection of food and essential grocery items</li>
+                        <li class="flex items-start gap-2"><i data-lucide="hand-heart" class="w-4 h-4 text-amber-700 mt-0.5"></i> Distribution to people who need assistance</li>
+                        <li class="flex items-start gap-2"><i data-lucide="users" class="w-4 h-4 text-amber-700 mt-0.5"></i> Open to public participation and volunteering</li>
+                        <li class="flex items-start gap-2"><i data-lucide="heart" class="w-4 h-4 text-amber-700 mt-0.5"></i> Focused on underprivileged individuals and families</li>
+                    </ul>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. OBJECTIVES -->
+        <section class="card-surface p-8 sm:p-10">
+            <div class="text-center max-w-3xl mx-auto mb-8">
+                <span class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 mb-2">
+                    <i data-lucide="check-circle" class="w-3.5 h-3.5"></i> Objectives
+                </span>
+                <h2 class="text-3xl font-black text-slate-900">What the Food Drive Aims to Do</h2>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-800 flex items-center justify-center">
+                        <i data-lucide="package-open" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Support Basic Food Needs</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Help underprivileged individuals and families with food and essential grocery items.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-800 flex items-center justify-center">
+                        <i data-lucide="handshake" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Encourage Community Participation</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Give ordinary people an easy way to contribute food items and take part in a useful community effort.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-800 flex items-center justify-center">
+                        <i data-lucide="folder-heart" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Collect and Distribute with Care</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Keep the process simple and respectful, from the collection of items to the handover.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-800 flex items-center justify-center">
+                        <i data-lucide="eye" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">Stay Honest and Transparent</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Share clear information with donors and volunteers about what is collected and how it is used.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. ACTIVITIES -->
+        <section class="card-surface p-8 sm:p-10">
+            <div class="text-center max-w-3xl mx-auto mb-8">
+                <span class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 mb-2">
+                    <i data-lucide="list-checks" class="w-3.5 h-3.5"></i> Activities
+                </span>
+                <h2 class="text-3xl font-black text-slate-900">What Happens During a Food Drive</h2>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
+                        <i data-lucide="box" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">1. Collecting Items</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        We welcome non-perishable food and essential grocery items, such as rice, pulses, oil, flour, salt, and packed food with a clear expiry date.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
+                        <i data-lucide="clipboard-list" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">2. Checking and Sorting</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Volunteers check the items for quality and expiry, then sort them into simple kits for families or individuals.
+                    </p>
+                </div>
+
+                <div class="p-6 rounded-2xl bg-[#fffcf7] border border-stone-200 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
+                        <i data-lucide="hand-heart" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base">3. Distribution</h3>
+                    <p class="text-sm text-slate-600 leading-relaxed">
+                        Collected items are handed over to underprivileged people and families who need assistance, with the help of volunteers.
+                    </p>
+                </div>
+            </div>
+
+            <div class="mt-6 p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+                <strong>Please note:</strong> We only accept food items that are clean, sealed, and within their expiry date. Please contact us before bringing a large collection so we can plan the pickup or drop-off.
+            </div>
+        </section>
+
+        <!-- 4. CALL TO ACTION -->
+        <section id="join" class="p-8 sm:p-12 rounded-3xl bg-gradient-to-br from-[#24120b] via-[#3a170b] to-[#24120b] text-white shadow-2xl relative overflow-hidden">
+            <div class="max-w-3xl mx-auto text-center space-y-5 relative z-10">
+                <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-400/20 text-amber-200 border border-amber-300/30">
+                    <i data-lucide="hand-heart" class="w-4 h-4"></i> Get Involved
+                </span>
+                <h2 class="text-3xl sm:text-4xl font-black text-white">Support the Food Drive</h2>
+                <p class="text-slate-200 text-base sm:text-lg leading-relaxed">
+                    Contribute food items, help sort and pack, or volunteer during a distribution. If you would like to organise a collection in your school, college, workplace, or neighbourhood, please reach out to us.
+                </p>
+                <div class="flex flex-wrap justify-center gap-4 pt-4">
+                    <a href="{{ url_for('contact') }}?subject=Food+Drive+Inquiry" class="px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2a1503] font-black shadow-lg transition flex items-center gap-2 text-base">
+                        <i data-lucide="send" class="w-5 h-5"></i> Contact Us About the Food Drive
+                    </a>
+                    <a href="{{ url_for('volunteer') }}" class="px-6 py-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold border border-white/30 transition flex items-center gap-2 text-base">
+                        <i data-lucide="users" class="w-5 h-5"></i> Volunteer
+                    </a>
+                    <a href="{{ url_for('donate') }}" class="px-6 py-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold border border-white/30 transition flex items-center gap-2 text-base">
+                        <i data-lucide="heart" class="w-5 h-5"></i> Donate
+                    </a>
+                </div>
+                <p class="text-xs text-white/60 uppercase tracking-wider pt-2">
+                    A Program by Think.4U Charitable Trust &bull; Love in action, care with compassion.
+                </p>
+            </div>
+        </section>
+
+    </div>
+</div>
+{% endblock %}

@@ -8,6 +8,7 @@ import csv
 import secrets
 import re
 import threading
+from decimal import Decimal, InvalidOperation
 import time
 import logging
 import hashlib
@@ -140,6 +141,8 @@ redact_patterns = [
     os.getenv("SECRET_KEY"),
     os.getenv("RAZOR_KEY_SECRET"),
     os.getenv("RAZORPAY_WEBHOOK_SECRET"),
+    os.getenv("CASHFREE_SECRET_KEY"),
+    os.getenv("CASHFREE_CLIENT_SECRET"),
     os.getenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY"),
     os.getenv("JITSI_JWT_PRIVATE_KEY"),
     os.getenv("JITSI_JWT_SECRET"),
@@ -505,7 +508,7 @@ class _ArchivedCallbackHandler:
                             "status": "PAID",
                             "order_id": order_id,
                             "payment_id": payment_id or f"cf_{order_id}",
-                            "amount_paise": int(round(float(data.get("order_amount", 0.0)) * 100)),
+                            "amount_paise": amount_to_paise(data.get("order_amount")),
                             "payment_method": "Cashfree",
                             "error": None
                         }
@@ -1475,8 +1478,8 @@ def update_fundraiser_raised(donation):
         fundraiser_id = db_id(donation.get("purpose_id"))
         response = supabase.table("fundraisers").select("raised_amount").eq("id", fundraiser_id).limit(1).execute()
         row = (response.data or [None])[0]
-        current_raised = float((row or {}).get("raised_amount") or 0)
-        amount_rupees = float(donation.get("amount") or 0) / 100
+        current_raised = Decimal(str((row or {}).get("raised_amount") or 0))
+        amount_rupees = Decimal(str(int(donation.get("amount") or 0))) / Decimal("100")
         supabase.table("fundraisers").update({
             "raised_amount": current_raised + amount_rupees,
             "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -2040,53 +2043,424 @@ def ensure_event_for_program(program_row):
 
 
 def donation_failure_fields(reason="", payment_id=None, status="failed"):
-    """Fields stored when a donation payment fails, is cancelled, or times out."""
+    """Fields stored when a donation payment fails, is cancelled, abandoned, or times out."""
     now = datetime.now(timezone.utc).isoformat()
+    norm_status = str(status or "failed").lower()
     fields = {
-        "status": status,
+        "status": norm_status,
         "failure_reason": clean_text(reason, 500) or "Payment failed",
         "failed_at": now,
         "updated_at": now,
     }
+    if norm_status in ("abandoned", "cancelled", "expired"):
+        fields["abandoned_at"] = now
     if payment_id:
         fields["razorpay_payment_id"] = clean_text(payment_id, 120)
+        fields["cf_payment_id"] = clean_text(payment_id, 120)
     return fields
 
 
+def _as_decimal(value):
+    """Convert a numeric value to Decimal without binary floating-point math."""
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        number = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite():
+        return None
+    return number
+
+
+def amount_to_paise(value):
+    """Convert a gateway rupee amount to exact integer paise, or None if invalid."""
+    number = _as_decimal(value)
+    if number is None or number < 0:
+        return None
+    paise = number * Decimal("100")
+    if paise != paise.to_integral_value():
+        return None
+    return int(paise)
+
+
+def verify_exact_payment_amounts(
+    expected_amount_paise,
+    expected_currency,
+    order_amount_paise,
+    payment_amount_paise,
+    order_currency,
+    payment_currency,
+):
+    """Require exact amount and INR currency equality using Decimal comparisons.
+
+    Returns (True, "") on success, else (False, reason).
+    """
+    expected = _as_decimal(expected_amount_paise)
+    if expected is None or expected <= 0:
+        return False, "Expected donation amount is missing or invalid."
+    if expected != expected.to_integral_value():
+        return False, "Expected donation amount is not in whole paise."
+
+    exp_cur = str(expected_currency or "").strip().upper()
+    ord_cur = str(order_currency or "").strip().upper()
+    pay_cur = str(payment_currency or "").strip().upper()
+    if exp_cur != "INR" or ord_cur != "INR" or pay_cur != "INR":
+        return (
+            False,
+            "Currency mismatch or missing currency "
+            f"(expected INR, order={ord_cur or 'missing'}, payment={pay_cur or 'missing'}).",
+        )
+
+    if order_amount_paise is None or str(order_amount_paise).strip() == "":
+        return False, "Cashfree order amount is missing."
+    order_paise = _as_decimal(order_amount_paise)
+    if order_paise is None:
+        return False, "Cashfree order amount is invalid."
+    if order_paise < expected:
+        return False, f"Underpayment: expected {expected_amount_paise} paise, order has {order_amount_paise} paise."
+    if order_paise > expected:
+        return False, f"Overpayment: expected {expected_amount_paise} paise, order has {order_amount_paise} paise."
+
+    if payment_amount_paise is None or str(payment_amount_paise).strip() == "":
+        return False, "Cashfree payment amount is missing."
+    payment_paise = _as_decimal(payment_amount_paise)
+    if payment_paise is None:
+        return False, "Cashfree payment amount is invalid."
+    if payment_paise < expected:
+        return False, f"Underpayment: expected {expected_amount_paise} paise, payment has {payment_amount_paise} paise."
+    if payment_paise > expected:
+        return False, f"Overpayment: expected {expected_amount_paise} paise, payment has {payment_amount_paise} paise."
+    return True, ""
+
+
+def build_webhook_idempotency_key(event_type, order_id="", payment_id="", event_time="", header_key=""):
+    """Use Cashfree's idempotency header or a stable fallback fingerprint."""
+    header_value = str(header_key or "").strip()
+    if header_value:
+        return header_value
+    evt = str(event_type or "").strip().upper()
+    if not evt:
+        return ""
+    parts = [evt, str(order_id or "").strip(), str(payment_id or "").strip(), str(event_time or "").strip()]
+    if not any(parts[1:]):
+        return ""
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+_TABLE_COLUMNS_CACHE = {}
 _DONATION_COLUMNS_CACHE = {"columns": None, "expires_at": 0.0}
 PENDING_DONATION_SESSION_KEY = "pending_donations"
+PENDING_DONATION_FORM_SESSION_KEY = "pending_donation_form"
 
 
-def get_donation_table_columns():
-    """Return the current donations table columns, or None if unreadable."""
+def get_table_columns(table_name):
+    """Return the current columns for a public table, or None if unreadable."""
     now = time.time()
-    cached = _DONATION_COLUMNS_CACHE["columns"]
-    if cached is not None and now < _DONATION_COLUMNS_CACHE["expires_at"]:
-        return cached
+    cached = _TABLE_COLUMNS_CACHE.get(table_name)
+    if cached and now < cached["expires_at"]:
+        return cached["columns"]
     columns = None
     try:
         if hasattr(db, "execute_sql"):
             rows = db.execute_sql(
                 "SELECT column_name FROM information_schema.columns "
-                "WHERE table_schema = 'public' AND table_name = 'donations'"
+                "WHERE table_schema = 'public' AND table_name = %s",
+                (table_name,),
             )
             found = {row.get("column_name") for row in (rows or []) if row.get("column_name")}
             if found:
                 columns = found
     except Exception as e:
-        app.logger.warning(f"Could not read donations columns: {e}")
+        app.logger.warning(f"Could not read {table_name} columns: {e}")
     if columns:
-        _DONATION_COLUMNS_CACHE["columns"] = columns
-        _DONATION_COLUMNS_CACHE["expires_at"] = now + 300
+        _TABLE_COLUMNS_CACHE[table_name] = {"columns": columns, "expires_at": now + 300}
     return columns
+
+
+def get_donation_table_columns():
+    """Return the current donations table columns, or None if unreadable."""
+    cols = get_table_columns("donations")
+    if cols:
+        _DONATION_COLUMNS_CACHE["columns"] = cols
+        _DONATION_COLUMNS_CACHE["expires_at"] = time.time() + 300
+    return cols
+
+
+def filter_table_fields(table_name, payload):
+    columns = get_table_columns(table_name)
+    if not columns:
+        return dict(payload)
+    return {key: value for key, value in payload.items() if key in columns}
 
 
 def filter_donation_fields(payload):
     """Drop keys that the live donations table does not have."""
-    columns = get_donation_table_columns()
-    if not columns:
-        return dict(payload)
-    return {key: value for key, value in payload.items() if key in columns}
+    return filter_table_fields("donations", payload)
+
+
+def find_donation_by_order_id(order_id):
+    """Find an existing donation by Cashfree/legacy order_id."""
+    if not order_id:
+        return None
+    columns = get_donation_table_columns() or set()
+    # Try primary order_id column first (razorpay_order_id holds CF_... for backwards compat)
+    try:
+        resp = supabase.table("donations").select("*").eq("razorpay_order_id", order_id).limit(1).execute()
+        if resp.data:
+            return resp.data[0]
+    except Exception as e:
+        app.logger.warning(f"Donation lookup by razorpay_order_id failed for {order_id}: {e}")
+    # Also try cf_order_id if the column exists
+    if "cf_order_id" in columns:
+        try:
+            resp = supabase.table("donations").select("*").eq("cf_order_id", order_id).limit(1).execute()
+            if resp.data:
+                return resp.data[0]
+        except Exception as e:
+            app.logger.warning(f"Donation lookup by cf_order_id failed for {order_id}: {e}")
+    return None
+
+
+def record_payment_attempt(
+    donation_id,
+    order_id,
+    cf_payment_id="",
+    payment_status="PENDING",
+    payment_amount_paise=None,
+    payment_currency="INR",
+    payment_method="",
+    payment_group="",
+    payment_message="",
+    bank_reference="",
+    payment_time=None,
+    gateway_response=None,
+    gateway="cashfree",
+):
+    """Safely record a payment attempt without breaking if the table isn't migrated yet."""
+    cols = get_table_columns("payment_attempts")
+    if not cols or not order_id:
+        return None
+    now_iso = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "donation_id": donation_id,
+        "gateway": gateway,
+        "order_id": str(order_id),
+        "cf_payment_id": str(cf_payment_id or "") or None,
+        "payment_status": str(payment_status or "PENDING").upper(),
+        "payment_amount_paise": int(payment_amount_paise) if payment_amount_paise is not None else None,
+        "payment_currency": str(payment_currency or "INR").upper(),
+        "payment_method": clean_text(payment_method, 100) or None,
+        "payment_group": clean_text(payment_group, 60) or None,
+        "payment_message": clean_text(payment_message, 300) or None,
+        "bank_reference": clean_text(bank_reference, 120) or None,
+        "payment_time": payment_time or None,
+        "gateway_response": gateway_response or {},
+        "updated_at": now_iso,
+    }
+    filtered = {k: v for k, v in payload.items() if k in cols}
+    cf_pid = str(cf_payment_id or "").strip()
+    if hasattr(db, "execute_sql"):
+        try:
+            from psycopg2.extras import Json as PgJson
+            insert_fields = dict(filtered)
+            insert_fields["created_at"] = now_iso
+            insert_fields = {k: v for k, v in insert_fields.items() if k in cols}
+            field_names = list(insert_fields.keys())
+            if not all(re.fullmatch(r"[a-z_][a-z0-9_]*", c) for c in field_names):
+                return None
+            quoted = ", ".join(f'"{c}"' for c in field_names)
+            placeholders = ", ".join(["%s"] * len(field_names))
+            params = []
+            for c in field_names:
+                val = insert_fields[c]
+                if c == "gateway_response" and isinstance(val, dict):
+                    val = PgJson(val)
+                params.append(val)
+            if cf_pid:
+                update_cols = [c for c in field_names if c != "created_at"]
+                set_sql = ", ".join(f'"{c}" = EXCLUDED."{c}"' for c in update_cols)
+                sql = (
+                    f"INSERT INTO public.payment_attempts ({quoted}) VALUES ({placeholders}) "
+                    "ON CONFLICT (order_id, cf_payment_id) "
+                    "WHERE cf_payment_id IS NOT NULL AND cf_payment_id <> '' "
+                    f"DO UPDATE SET {set_sql} RETURNING id"
+                )
+            else:
+                sql = f"INSERT INTO public.payment_attempts ({quoted}) VALUES ({placeholders}) RETURNING id"
+            rows = db.execute_sql(sql, params)
+            return rows[0].get("id") if rows else None
+        except Exception as e:
+            app.logger.warning(f"payment_attempts upsert skipped for {order_id}/{cf_payment_id}: {e}")
+            return None
+    try:
+        filtered["created_at"] = now_iso
+        res = db.table("payment_attempts").insert(filtered).execute()
+        row = (res.data or [None])[0]
+        return row.get("id") if row else None
+    except Exception as e:
+        app.logger.warning(f"payment_attempts write skipped for {order_id}/{cf_payment_id}: {e}")
+        return None
+
+
+def is_webhook_duplicate(idempotency_key):
+    """Return True if a webhook with this idempotency_key was already processed."""
+    if not idempotency_key:
+        return False
+    cols = get_table_columns("webhook_events")
+    if not cols or "idempotency_key" not in cols:
+        return False
+    try:
+        rows = db.execute_sql(
+            "SELECT id, processing_status FROM public.webhook_events "
+            "WHERE idempotency_key = %s LIMIT 1",
+            (str(idempotency_key),),
+        )
+        if rows and str(rows[0].get("processing_status") or "").lower() in ("processed", "duplicate", "ignored"):
+            return True
+    except Exception as e:
+        app.logger.warning(f"Webhook duplicate check skipped: {e}")
+    return False
+
+
+def log_webhook_event(
+    event_type,
+    order_id="",
+    cf_payment_id="",
+    donation_id=None,
+    idempotency_key="",
+    webhook_version="",
+    webhook_attempt=None,
+    event_time=None,
+    processing_status="received",
+    processing_error=None,
+    payload_summary=None,
+    gateway="cashfree",
+):
+    """Safely record a webhook event for audit & idempotency."""
+    cols = get_table_columns("webhook_events")
+    if not cols:
+        return None
+    now_iso = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "gateway": gateway,
+        "event_type": clean_text(event_type or "UNKNOWN", 100),
+        "idempotency_key": clean_text(idempotency_key, 200) or None,
+        "webhook_version": clean_text(webhook_version, 40) or None,
+        "webhook_attempt": webhook_attempt,
+        "order_id": clean_text(order_id, 120) or None,
+        "cf_payment_id": clean_text(cf_payment_id, 120) or None,
+        "donation_id": donation_id,
+        "event_time": event_time or None,
+        "processing_status": clean_text(processing_status, 40) or "received",
+        "processing_error": clean_text(processing_error, 500) if processing_error else None,
+        "payload_summary": payload_summary or {},
+        "processed_at": now_iso if processing_status in ("processed", "ignored", "duplicate") else None,
+        "updated_at": now_iso,
+    }
+    filtered = {k: v for k, v in payload.items() if k in cols}
+    try:
+        if idempotency_key and hasattr(db, "execute_sql"):
+            existing = db.execute_sql(
+                "SELECT id FROM public.webhook_events WHERE idempotency_key = %s LIMIT 1",
+                (str(idempotency_key),),
+            )
+            if existing:
+                ev_id = existing[0]["id"]
+                db.table("webhook_events").update(filtered).eq("id", ev_id).execute()
+                return ev_id
+        filtered["received_at"] = now_iso
+        res = db.table("webhook_events").insert(filtered).execute()
+        row = (res.data or [None])[0]
+        return row.get("id") if row else None
+    except Exception as e:
+        if idempotency_key and hasattr(db, "execute_sql"):
+            try:
+                existing = db.execute_sql(
+                    "SELECT id FROM public.webhook_events WHERE idempotency_key = %s LIMIT 1",
+                    (str(idempotency_key),),
+                )
+                if existing:
+                    ev_id = existing[0]["id"]
+                    db.table("webhook_events").update(filtered).eq("id", ev_id).execute()
+                    return ev_id
+            except Exception:
+                pass
+        app.logger.warning(f"webhook_events write skipped for {event_type}/{order_id}: {e}")
+        return None
+
+
+def update_donation_by_id(donation_id, payload, only_pending=False):
+    """Update a donation row directly by primary key."""
+    if donation_id is None:
+        return []
+    filtered = filter_donation_fields(payload)
+    if not filtered:
+        return []
+    try:
+        query = supabase.table("donations").update(filtered).eq("id", db_id(donation_id))
+        if only_pending:
+            query = query.eq("status", "pending")
+        return query.execute().data or []
+    except Exception as e:
+        app.logger.warning(f"Donation update by id {donation_id} failed: {e}")
+        base_keys = ("status", "razorpay_order_id", "razorpay_payment_id", "razorpay_signature", "payment_method")
+        base = {key: value for key, value in filtered.items() if key in base_keys}
+        if base and base != filtered:
+            try:
+                query = supabase.table("donations").update(base).eq("id", db_id(donation_id))
+                if only_pending:
+                    query = query.eq("status", "pending")
+                return query.execute().data or []
+            except Exception as e2:
+                app.logger.error(f"Donation base update by id {donation_id} failed: {e2}")
+        return []
+
+
+def _atomic_donation_update(donation_id, fields, condition_sql, log_label):
+    """Run a single conditional UPDATE so only one concurrent request can win."""
+    if donation_id is None or not hasattr(db, "execute_sql"):
+        return []
+    filtered = filter_donation_fields(fields or {})
+    if not filtered:
+        return []
+    cols = list(filtered.keys())
+    if not all(re.fullmatch(r"[a-z_][a-z0-9_]*", c) for c in cols):
+        return []
+    set_sql = ", ".join(f'"{col}" = %s' for col in cols)
+    params = [filtered[col] for col in cols] + [db_id(donation_id)]
+    sql = (
+        f"UPDATE public.donations SET {set_sql} "
+        f"WHERE id = %s AND {condition_sql} RETURNING *"
+    )
+    try:
+        return db.execute_sql(sql, params) or []
+    except Exception as e:
+        app.logger.error(f"Atomic {log_label} update failed for donation {donation_id}: {e}")
+        return []
+
+
+def transition_donation_to_paid(donation_id, fields):
+    """Atomically move a donation to paid. Only the winning request gets a row back."""
+    return _atomic_donation_update(
+        donation_id,
+        fields,
+        "LOWER(COALESCE(status, '')) <> 'paid'",
+        "paid transition",
+    )
+
+
+def update_donation_if_pending(donation_id, fields):
+    """Atomically mark a pending donation failed/abandoned. Paid rows never change."""
+    return _atomic_donation_update(
+        donation_id,
+        fields,
+        "LOWER(COALESCE(status, '')) = 'pending'",
+        "pending failure",
+    )
 
 
 def insert_donation_record(payload):
@@ -2219,10 +2593,7 @@ def build_paid_donation_payload(order_id, verification_result, payment_id, signa
         or (getattr(user, "email", "") or "")
     )
     user_id = pending.get("user_id") or (current_db_user_id() if user else None)
-    try:
-        px_amount = int(round(float(raw_response.get("order_amount") or 0) * 100))
-    except Exception:
-        px_amount = 0
+    px_amount = amount_to_paise(raw_response.get("order_amount")) or 0
     amount_paise = pending.get("amount") or verification_result.get("amount_paise") or px_amount or 0
     donation_ref = pending.get("donation_ref")
     donation_number = pending.get("donation_number")
@@ -2265,10 +2636,7 @@ def build_webhook_donation_payload(order_id, res, gw):
     customer = data.get("customer_details") or {}
     now_iso = datetime.now(timezone.utc).isoformat()
     email = normalize_email(customer.get("customer_email", ""))
-    try:
-        amount_paise = int(round(float(order_data.get("order_amount") or 0) * 100))
-    except Exception:
-        amount_paise = 0
+    amount_paise = amount_to_paise(order_data.get("order_amount")) or 0
     payment_id = str(payment_data.get("cf_payment_id") or res.get("payment_id") or "")
     pay_method = clean_text(payment_data.get("payment_group", ""), 40)
     method_label = f"{gw.gateway_name} ({pay_method})" if pay_method and pay_method.lower() != gw.gateway_name.lower() else gw.gateway_name
@@ -2317,11 +2685,11 @@ def expire_stale_pending_donations(user_id=None, email=None):
     try:
         if user_id is not None:
             response = supabase.table("donations").update(
-                donation_failure_fields("Payment timed out (not completed in time)")
+                donation_failure_fields("Payment timed out (not completed in time)", status="abandoned")
             ).eq(
                 "status", "pending"
             ).eq(
-                "user_id", int(user_id)
+                "user_id", db_id(user_id)
             ).lte(
                 "created_at", timeout_cutoff
             ).execute()
@@ -2332,7 +2700,7 @@ def expire_stale_pending_donations(user_id=None, email=None):
     try:
         if email:
             response = supabase.table("donations").update(
-                donation_failure_fields("Payment timed out (not completed in time)")
+                donation_failure_fields("Payment timed out (not completed in time)", status="abandoned")
             ).eq(
                 "status", "pending"
             ).eq(
@@ -3136,20 +3504,30 @@ def healthz():
 @login_required
 def donate():
     """Donation page – choose Cashfree or QR/Bank Transfer."""
+    saved_draft = session.pop(PENDING_DONATION_FORM_SESSION_KEY, None) or {}
     donation_context = {
-        "purpose_type": request.args.get("purpose_type", "self"),
-        "purpose_id": request.args.get("purpose_id", ""),
-        "purpose_label": request.args.get("purpose_label", "Self donation"),
+        "purpose_type": request.args.get("purpose_type") or saved_draft.get("purpose_type") or "self",
+        "purpose_id": request.args.get("purpose_id") or saved_draft.get("purpose_id") or "",
+        "purpose_label": request.args.get("purpose_label") or saved_draft.get("purpose_label") or "Self donation",
     }
-    donor_name = ""
+    donor_name = saved_draft.get("name") or ""
     donor_email = ""
-    donor_phone = ""
-    donor_address = ""
+    donor_phone = saved_draft.get("phone") or ""
+    donor_address = saved_draft.get("address") or ""
     if current_user.is_authenticated:
-        donor_name = getattr(current_user, "name", "") or ""
+        if not donor_name:
+            donor_name = getattr(current_user, "name", "") or ""
         donor_email = getattr(current_user, "email", "") or ""
-        donor_phone = getattr(current_user, "phone", "") or ""
+        if not donor_phone:
+            donor_phone = getattr(current_user, "phone", "") or ""
+        if not donor_address:
+            donor_address = getattr(current_user, "address", "") or ""
     amount_display = request.args.get("amount", "")
+    if not amount_display and saved_draft.get("amount"):
+        try:
+            amount_display = str(int(saved_draft["amount"]) // 100) if int(saved_draft["amount"]) % 100 == 0 else f"{int(saved_draft['amount']) / 100:.2f}"
+        except Exception:
+            amount_display = ""
     is_donation_verified = session.get("donation_otp_verified", False)
     turnstile_site_key = os.getenv("CLOUDFLARE_TURNSTILE_SITE_KEY", "")
     payment_retry_window_minutes = int(os.getenv("PAYMENT_RETRY_WINDOW_MINUTES", "15"))
@@ -3164,6 +3542,7 @@ def donate():
         is_donation_verified=is_donation_verified,
         turnstile_site_key=turnstile_site_key,
         payment_retry_window_minutes=payment_retry_window_minutes,
+        account_email=getattr(current_user, "email", "") if current_user.is_authenticated else "",
     )
 
 
@@ -3327,114 +3706,220 @@ def donate_upi_verify():
 @app.route("/create-order", methods=["POST"])
 @login_required
 def create_order():
-    """Create a payment order using Cashfree."""
+    """Validate donation form, save PENDING row in Neon DB first, then create Cashfree order."""
     data = request.get_json(silent=True) or {}
     gateway_name = clean_text(data.get("gateway", "cashfree"), 20).lower()
-    amount_paise = int(data.get("amount", 0))
+    if gateway_name == "razorpay":
+        return jsonify({"error": "Razorpay is no longer available. Please choose Cashfree or QR / Bank Transfer."}), 400
+
+    try:
+        amount_paise = int(data.get("amount", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid donation amount."}), 400
 
     if amount_paise < 100:
         return jsonify({"error": "Minimum donation amount is Rs 1 (100 paise)."}), 400
 
+    donor_name = clean_text(data.get("name", ""), 100)
+    entered_email = normalize_email(data.get("email", ""))
+    donor_phone = clean_text(data.get("phone", ""), 20)
+    donor_address = clean_text(data.get("address", ""), 200)
+    purpose_type = clean_text(data.get("purpose_type", "self"), 30) or "self"
+    purpose_id = clean_text(data.get("purpose_id", ""), 80)
+    purpose_label = clean_text(data.get("purpose_label", "Think.4U Donation"), 80) or "Think.4U Donation"
+
+    if not donor_name:
+        return jsonify({"error": "Please enter your full name."}), 400
+    if not entered_email or "@" not in entered_email:
+        return jsonify({"error": "Please enter a valid email address."}), 400
+
+    account_email = normalize_email(getattr(current_user, "email", "") or "")
+    if not account_email:
+        return jsonify({"error": "Your account email is missing. Please log in again."}), 401
+
+    # Scenario B: Entered email differs from logged-in account email.
+    # Block Cashfree checkout, preserve form draft in session, prompt user to sign up/log in.
+    if entered_email != account_email:
+        session[PENDING_DONATION_FORM_SESSION_KEY] = {
+            "name": donor_name,
+            "email": entered_email,
+            "phone": donor_phone,
+            "address": donor_address,
+            "amount": amount_paise,
+            "purpose_type": purpose_type,
+            "purpose_id": purpose_id,
+            "purpose_label": purpose_label,
+        }
+        next_donate_url = url_for("donate")
+        return jsonify({
+            "error": (
+                f"The donation email ({entered_email}) differs from your logged-in account email "
+                f"({account_email}). Please sign up or log in with {entered_email} to continue. "
+                "Your entered donation details have been saved."
+            ),
+            "code": "EMAIL_MISMATCH",
+            "entered_email": entered_email,
+            "account_email": account_email,
+            "signup_url": url_for("signup", email=entered_email, next=next_donate_url),
+            "login_url": url_for("login", next=next_donate_url),
+        }), 409
+
+    user_id = current_db_user_id()
     donor = {
-        "name": clean_text(data.get("name", "Donor"), 100),
-        "email": normalize_email(data.get("email", "")) or "donor@think4u.org",
-        "phone": clean_text(data.get("phone", ""), 20),
-        "address": clean_text(data.get("address", ""), 200),
-        "user_id": current_db_user_id() if current_user.is_authenticated else None,
+        "name": donor_name,
+        "email": account_email,
+        "phone": donor_phone,
+        "address": donor_address,
+        "user_id": user_id,
     }
     notes = {
-        "purpose": clean_text(data.get("purpose_label", "Think.4U Donation"), 80),
-        "purpose_type": clean_text(data.get("purpose_type", "self"), 30),
+        "purpose": purpose_label,
+        "purpose_type": purpose_type,
     }
+
+    gw = CashfreeGateway()
+    if not gw.is_configured():
+        return jsonify({"error": f"{gw.gateway_name} is not configured. Please contact support."}), 503
+
+    # Pre-generate deterministic order_id so it is saved in DB BEFORE redirecting to Cashfree.
+    ts_part = int(datetime.now(timezone.utc).timestamp())
+    order_id = f"CF_{ts_part}_{secrets.token_hex(4).upper()}"
+    donation_ref, donation_number = make_donation_ref(user_id=user_id, email=account_email)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    currency = "INR"
+
+    # STEP 1: Save PENDING donation record into Neon PostgreSQL FIRST.
+    pending_payload = {
+        "user_id": user_id,
+        "name": donor_name,
+        "email": account_email,
+        "phone": donor_phone,
+        "address": donor_address,
+        "amount": amount_paise,
+        "currency": currency,
+        "status": "pending",
+        "payment_method": gateway_name,
+        "purpose_type": purpose_type,
+        "purpose_id": purpose_id,
+        "purpose_label": purpose_label,
+        "donation_ref": donation_ref,
+        "donation_number": donation_number,
+        "razorpay_order_id": order_id,
+        "cf_order_id": order_id,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    created_donation = insert_donation_record(pending_payload)
+    if not created_donation or not created_donation.get("id"):
+        app.logger.error(f"Aborting Cashfree order creation: failed to save pending donation for user {user_id}.")
+        return jsonify({
+            "error": "Could not save your donation record before payment. Please try again in a moment."
+        }), 500
+
+    donation_id = created_donation["id"]
+    notes["donation_ref"] = donation_ref
     return_url = url_for("payment_success_redirect", _external=True)
+    notify_url = url_for("payment_webhook", _external=True)
 
-    # Choose gateway
+    # STEP 2: Only after DB insert succeeds, create the Cashfree order.
     try:
-        if gateway_name == "razorpay":
-            return jsonify({"error": "Razorpay is no longer available. Please choose Cashfree or QR / Bank Transfer."}), 400
-        gw = CashfreeGateway()
-
-        if not gw.is_configured():
-            return jsonify({"error": f"{gw.gateway_name} is not configured. Please contact support."}), 503
-
         order = gw.create_order(
             amount_paise=amount_paise,
+            currency=currency,
             donor_details=donor,
             notes=notes,
             return_url=return_url,
+            notify_url=notify_url,
+            order_id=order_id,
         )
     except RuntimeError as e:
-        app.logger.error(f"Order creation error ({gateway_name}): {e}")
-        return jsonify({"error": str(e)}), 503
+        app.logger.error(f"Cashfree order creation error for donation {donation_id}: {e}")
+        update_donation_by_id(donation_id, donation_failure_fields(f"Order creation failed: {str(e)[:300]}", status="failed"))
+        return jsonify({"error": str(e), "donation_id": donation_id, "donation_ref": donation_ref}), 503
     except Exception as e:
-        app.logger.error(f"Unexpected order creation error: {e}")
-        return jsonify({"error": "Failed to create payment order. Please try again."}), 500
+        app.logger.error(f"Unexpected Cashfree order creation error for donation {donation_id}: {e}")
+        update_donation_by_id(donation_id, donation_failure_fields("Order creation failed unexpectedly.", status="failed"))
+        return jsonify({"error": "Failed to create payment order. Please try again.", "donation_id": donation_id, "donation_ref": donation_ref}), 500
 
-    # Persist a pending donation record in the DB
-    donation_ref = None
-    try:
-        donation_number = None
-        user_id = donor.get("user_id")
-        donation_ref, donation_number = make_donation_ref(user_id=user_id, email=donor["email"])
-        now_iso = datetime.now(timezone.utc).isoformat()
-        insert_data = {
-            "razorpay_order_id": order["order_id"],
-            "amount": amount_paise,
-            "currency": order.get("currency", "INR"),
-            "status": "pending",
-            "payment_method": gateway_name,
-            "name": donor["name"],
-            "email": donor["email"],
-            "phone": donor.get("phone", ""),
-            "address": donor.get("address", ""),
-            "purpose_type": notes.get("purpose_type", "self"),
-            "purpose_id": clean_text(data.get("purpose_id", ""), 80),
-            "purpose_label": notes.get("purpose", "Think.4U Donation"),
-            "donation_ref": donation_ref,
-            "donation_number": donation_number,
-            "created_at": now_iso,
-            "updated_at": now_iso,
-        }
-        if user_id is not None:
-            insert_data["user_id"] = user_id
-        created = insert_donation_record(insert_data)
-        if not created:
-            app.logger.warning(f"Pending donation was not saved for order {order['order_id']}; it will be created on payment success.")
-        remember_pending_donation(order["order_id"], {
-            "user_id": user_id,
-            "name": donor["name"],
-            "email": donor["email"],
-            "phone": donor.get("phone", ""),
-            "address": donor.get("address", ""),
-            "amount": amount_paise,
-            "currency": order.get("currency", "INR"),
-            "purpose_type": notes.get("purpose_type", "self"),
-            "purpose_id": clean_text(data.get("purpose_id", ""), 80),
-            "purpose_label": notes.get("purpose", "Think.4U Donation"),
-            "donation_ref": donation_ref,
-            "donation_number": donation_number,
-            "created_at": now_iso,
-            "payment_method": gateway_name,
-        })
-    except Exception as db_err:
-        app.logger.warning(f"Could not persist pending donation record: {db_err}")
+    # STEP 3: Associate Cashfree order_id & payment_session_id with the saved donation row.
+    cf_order_id = order.get("order_id") or order_id
+    payment_session_id = order.get("payment_session_id") or ""
+    update_fields = {
+        "razorpay_order_id": cf_order_id,
+        "cf_order_id": cf_order_id,
+        "payment_session_id": payment_session_id,
+        "currency": order.get("currency", currency),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "gateway_response": {
+            "gateway": "cashfree",
+            "order_id": cf_order_id,
+            "cf_order_status": (order.get("raw_response") or {}).get("order_status") or "ACTIVE",
+        },
+    }
+    updated = update_donation_by_id(donation_id, update_fields)
+    if not updated:
+        app.logger.error(f"Failed to attach Cashfree order_id {cf_order_id} to donation {donation_id}.")
 
-    if donation_ref:
-        order["donation_ref"] = donation_ref
+    remember_pending_donation(cf_order_id, {
+        "donation_id": donation_id,
+        "user_id": user_id,
+        "name": donor_name,
+        "email": account_email,
+        "phone": donor_phone,
+        "address": donor_address,
+        "amount": amount_paise,
+        "currency": order.get("currency", currency),
+        "purpose_type": purpose_type,
+        "purpose_id": purpose_id,
+        "purpose_label": purpose_label,
+        "donation_ref": donation_ref,
+        "donation_number": donation_number,
+        "created_at": now_iso,
+        "payment_method": gateway_name,
+    })
+    session.pop(PENDING_DONATION_FORM_SESSION_KEY, None)
+
+    order["donation_id"] = donation_id
+    order["donation_ref"] = donation_ref
     return jsonify(order), 200
 
 
 @app.route("/payment-status", methods=["POST"])
 @login_required
 def payment_status_update():
-    """Record client-side payment failure or cancel events."""
+    """Record client-side payment failure, cancel, or abandon events for the owner's donation only."""
     data = request.get_json(silent=True) or {}
     order_id = clean_text(data.get("order_id", ""), 120)
     status = clean_text(data.get("status", ""), 40).lower()
     reason = clean_text(data.get("reason", ""), 300)
-    if order_id and status in ("failed", "cancelled"):
-        record_donation_failure(order_id, reason or status.title(), status=status)
-    return jsonify({"ok": True}), 200
+    if not order_id or status not in ("failed", "cancelled", "abandoned"):
+        return jsonify({"ok": False, "error": "Invalid order or status."}), 400
+
+    existing = find_donation_by_order_id(order_id)
+    if not existing:
+        return jsonify({"ok": True}), 200
+
+    owner_id = existing.get("user_id")
+    owner_email = normalize_email(existing.get("email") or "")
+    cur_email = normalize_email(getattr(current_user, "email", "") or "")
+    is_owner = (
+        (owner_id is not None and str(owner_id) == str(current_user.id))
+        or (bool(owner_email) and bool(cur_email) and owner_email == cur_email)
+    )
+    if not current_user.is_admin and not is_owner:
+        return jsonify({"error": "Forbidden"}), 403
+
+    # Never downgrade a verified paid donation.
+    if str(existing.get("status") or "").lower() == "paid":
+        return jsonify({"ok": True, "status": "paid"}), 200
+
+    mapped_status = "abandoned" if status in ("cancelled", "abandoned") else "failed"
+    failure_fields = donation_failure_fields(reason or mapped_status.title(), status=mapped_status)
+    if hasattr(db, "execute_sql"):
+        update_donation_if_pending(existing["id"], failure_fields)
+    else:
+        update_donation_by_id(existing["id"], failure_fields, only_pending=True)
+    return jsonify({"ok": True, "status": mapped_status}), 200
 
 
 @app.route("/payment-success", methods=["GET", "POST"])
@@ -3493,23 +3978,69 @@ def payment_success_redirect():
 
     try:
         verification_result = gw.verify_payment(verify_payload)
+        verified_status = str(verification_result.get("status") or "").upper()
+        existing_donation = find_donation_by_order_id(order_id)
+
+        # Record any payment attempts returned by Cashfree server-side API
+        for attempt in (verification_result.get("payments") or []):
+            if not isinstance(attempt, dict):
+                continue
+            att_amount_paise = amount_to_paise(attempt.get("payment_amount"))
+            record_payment_attempt(
+                donation_id=existing_donation["id"] if existing_donation else None,
+                order_id=order_id,
+                cf_payment_id=str(attempt.get("cf_payment_id") or ""),
+                payment_status=str(attempt.get("payment_status") or "PENDING").upper(),
+                payment_amount_paise=att_amount_paise,
+                payment_currency=str(attempt.get("payment_currency") or "INR").upper(),
+                payment_method=f"{gw.gateway_name} ({attempt.get('payment_group')})" if attempt.get("payment_group") else gw.gateway_name,
+                payment_group=str(attempt.get("payment_group") or ""),
+                payment_message=str(attempt.get("payment_message") or ""),
+                bank_reference=str(attempt.get("bank_reference") or ""),
+                payment_time=attempt.get("payment_time") or None,
+                gateway_response={
+                    "payment_status": attempt.get("payment_status"),
+                    "payment_group": attempt.get("payment_group"),
+                    "payment_message": attempt.get("payment_message"),
+                    "bank_reference": attempt.get("bank_reference"),
+                },
+                gateway=gw.gateway_id,
+            )
+
         if not verification_result.get("verified"):
             err_msg = verification_result.get("error") or "Payment verification failed."
-            app.logger.warning(f"Payment verification failed for order {order_id} via {gw.gateway_name}: {err_msg}")
-            record_donation_failure(
-                order_id,
-                err_msg,
-                payment_id=payment_id or verification_result.get("payment_id"),
-            )
+            app.logger.warning(f"Payment verification not paid for order {order_id} via {gw.gateway_name}: {err_msg} (status={verified_status})")
+            # If the order is already marked paid in DB (e.g. webhook won race), never downgrade it!
+            if existing_donation and str(existing_donation.get("status") or "").lower() == "paid":
+                flash("Thank you for your generous donation!", "success")
+                if current_user.is_authenticated:
+                    return redirect(url_for("donation_receipt", donation_id=existing_donation["id"]))
+                return redirect(url_for("login", next=url_for("user_donations")))
+
+            if verified_status == "PENDING":
+                flash("Your payment is still being confirmed by the bank. Your dashboard will update automatically once confirmed.", "info")
+                return redirect(url_for("dashboard") if current_user.is_authenticated else url_for("index"))
+
+            mapped_fail_status = "abandoned" if verified_status == "ABANDONED" else "failed"
+            if existing_donation:
+                fail_fields = donation_failure_fields(
+                    err_msg,
+                    payment_id=payment_id or verification_result.get("payment_id"),
+                    status=mapped_fail_status,
+                )
+                if hasattr(db, "execute_sql"):
+                    update_donation_if_pending(existing_donation["id"], fail_fields)
+                else:
+                    update_donation_by_id(existing_donation["id"], fail_fields, only_pending=True)
+            else:
+                record_donation_failure(
+                    order_id,
+                    err_msg,
+                    payment_id=payment_id or verification_result.get("payment_id"),
+                    status=mapped_fail_status,
+                )
             flash("Payment verification failed. If your account was debited, our team will verify it shortly.", "error")
             return redirect(url_for("donate") if current_user.is_authenticated else url_for("index"))
-
-        existing_response = supabase.table("donations") \
-            .select("*") \
-            .eq("razorpay_order_id", order_id) \
-            .limit(1) \
-            .execute()
-        existing_donation = (existing_response.data or [None])[0]
 
         if not existing_donation:
             # The payment is verified, but the pending row was not saved earlier.
@@ -3529,59 +4060,102 @@ def payment_success_redirect():
                 return redirect(url_for("dashboard") if current_user.is_authenticated else url_for("index"))
             existing_donation = recovered
 
-        # SECURITY CHECK: Verify amount paid matches expected amount (prevents amount tampering)
-        verified_amount_paise = verification_result.get("amount_paise")
-        if verified_amount_paise and verified_amount_paise < int(existing_donation.get("amount", 0)):
+        # SECURITY CHECK: Verify exact order amount, payment amount, and currency (Decimal).
+        expected_amount_paise = int(existing_donation.get("amount") or 0)
+        expected_currency = str(existing_donation.get("currency") or "").upper()
+        amounts_ok, amount_error = verify_exact_payment_amounts(
+            expected_amount_paise,
+            expected_currency,
+            verification_result.get("amount_paise"),
+            verification_result.get("payment_amount_paise"),
+            verification_result.get("order_currency"),
+            verification_result.get("payment_currency"),
+        )
+        if not amounts_ok:
             app.logger.error(
-                f"SECURITY ALERT: Amount tampering detected! Expected {existing_donation['amount']} paise, "
-                f"received {verified_amount_paise} paise for order {order_id}."
+                f"SECURITY ALERT: Payment verification rejected for order {order_id}: {amount_error}"
             )
-            flash("Payment verification failed due to amount discrepancy.", "error")
+            flash("Payment verification failed due to amount or currency mismatch.", "error")
             return redirect(url_for("donate") if current_user.is_authenticated else url_for("index"))
 
-        was_already_paid = bool(existing_donation.get("status") == "paid")
+        was_already_paid = str(existing_donation.get("status") or "").lower() == "paid"
         final_payment_id = verification_result.get("payment_id") or payment_id or f"{gw.gateway_id}_{order_id}"
-
         payment_method_label = verification_result.get("payment_method") or gw.gateway_name
         now_iso = datetime.now(timezone.utc).isoformat()
-        updated_rows = update_donation_record(order_id, {
-            "razorpay_payment_id": final_payment_id,
-            "razorpay_signature": signature or f"{gw.gateway_id}_verified",
-            "status": "paid",
-            "payment_method": payment_method_label,
-            "failure_reason": None,
-            "paid_at": now_iso,
-            "verified_at": now_iso,
-            "updated_at": now_iso,
-            "gateway_response": {
-                "gateway": gw.gateway_id,
-                "status": verification_result.get("status") or "PAID",
-                "order_id": order_id,
-                "payment_id": final_payment_id,
-                "amount_paise": verified_amount_paise,
-                "payment_method": payment_method_label,
-            },
-        })
 
-        if updated_rows:
+        if was_already_paid:
+            # Repeated visit to return_url or webhook won the race — no duplicate side effects.
             pop_pending_donation(order_id)
-            donation = updated_rows[0]
-            if not was_already_paid:
+            donation = existing_donation
+            try:
+                send_donation_receipt_email_if_needed(donation)
+            except Exception as receipt_error:
+                app.logger.warning(f"Receipt retry skipped: {receipt_error}")
+        else:
+            verified_amount_paise = verification_result.get("amount_paise")
+            verified_currency = str(verification_result.get("order_currency") or "").upper()
+            updated_rows = transition_donation_to_paid(existing_donation["id"], {
+                "razorpay_order_id": order_id,
+                "cf_order_id": order_id,
+                "razorpay_payment_id": final_payment_id,
+                "cf_payment_id": final_payment_id,
+                "razorpay_signature": signature or f"{gw.gateway_id}_verified",
+                "status": "paid",
+                "payment_method": payment_method_label,
+                "failure_reason": None,
+                "paid_at": verification_result.get("payment_time") or now_iso,
+                "verified_at": now_iso,
+                "updated_at": now_iso,
+                "gateway_response": {
+                    "gateway": gw.gateway_id,
+                    "status": verified_status or "PAID",
+                    "order_id": order_id,
+                    "cf_payment_id": final_payment_id,
+                    "amount_paise": verified_amount_paise,
+                    "payment_amount_paise": verification_result.get("payment_amount_paise"),
+                    "currency": verified_currency,
+                    "payment_method": payment_method_label,
+                    "bank_reference": verification_result.get("bank_reference") or "",
+                },
+            })
+            if updated_rows:
+                pop_pending_donation(order_id)
+                donation = updated_rows[0]
                 try:
                     apply_paid_donation_effects(donation)
                 except Exception as effect_error:
                     app.logger.warning(f"Donation side effects skipped: {effect_error}")
-                send_donation_receipt_email_if_needed(donation)
+            else:
+                fresh_rows = []
+                try:
+                    fresh_rows = supabase.table("donations").select("*").eq("id", existing_donation["id"]).limit(1).execute().data or []
+                except Exception as fresh_error:
+                    app.logger.warning(f"Fresh donation lookup failed: {fresh_error}")
+                fresh_donation = fresh_rows[0] if fresh_rows else None
+                if fresh_donation and str(fresh_donation.get("status") or "").lower() == "paid":
+                    pop_pending_donation(order_id)
+                    donation = fresh_donation
+                    try:
+                        send_donation_receipt_email_if_needed(donation)
+                    except Exception as receipt_error:
+                        app.logger.warning(f"Receipt retry skipped: {receipt_error}")
+                else:
+                    app.logger.error(f"Could not update donation {existing_donation['id']} (order {order_id}) to paid.")
+                    flash(
+                        f"Payment verified, but the donation record could not be updated. Please contact support with order ID {order_id}.",
+                        "error",
+                    )
+                    return redirect(url_for("dashboard") if current_user.is_authenticated else url_for("index"))
 
-            flash("Thank you for your generous donation!", "success")
-            if current_user.is_authenticated:
-                if str(donation.get("user_id")) == str(current_user.id) or donation.get("email") == current_user.email:
-                    return redirect(url_for("donation_receipt", donation_id=donation["id"]))
-                return redirect(url_for("dashboard"))
-            return redirect(url_for("login", next=url_for("user_donations")))
-
-        flash("Donation record could not be updated.", "error")
-        return redirect(url_for("donate") if current_user.is_authenticated else url_for("index"))
+        flash("Thank you for your generous donation!", "success")
+        if current_user.is_authenticated:
+            owner_id = donation.get("user_id")
+            owner_email = normalize_email(donation.get("email") or "")
+            cur_email = normalize_email(getattr(current_user, "email", "") or "")
+            if (owner_id is not None and str(owner_id) == str(current_user.id)) or (owner_email and owner_email == cur_email):
+                return redirect(url_for("donation_receipt", donation_id=donation["id"]))
+            return redirect(url_for("dashboard"))
+        return redirect(url_for("login", next=url_for("user_donations")))
 
     except Exception as e:
         app.logger.error(f"Payment success handling error: {e}")
@@ -3635,63 +4209,267 @@ def payment_webhook():
         app.logger.warning(f"Webhook signature rejected for {gw.gateway_name}: {res.get('error')}")
         return jsonify({"error": "Invalid signature"}), 400
 
-    order_id = res.get("order_id")
-    payment_id = res.get("payment_id")
-    status = res.get("status")
+    event_type = str(res.get("event_type") or "").upper()
+    idempotency_key = res.get("idempotency_key") or ""
+    webhook_version = res.get("webhook_version") or ""
+    webhook_attempt = res.get("webhook_attempt")
+    event_time = res.get("event_time") or None
+    order_id = str(res.get("order_id") or "")
+    payment_id = str(res.get("payment_id") or "")
+    status = str(res.get("status") or "").upper()
+    if not idempotency_key:
+        idempotency_key = build_webhook_idempotency_key(event_type, order_id, payment_id, event_time)
 
-    if order_id and status == "PAID":
-        try:
-            existing = supabase.table("donations").select("*").eq("razorpay_order_id", order_id).limit(1).execute()
-            donation = (existing.data or [None])[0]
+    # Handle HEALTH_ALERT separately: log incident, do NOT touch donations, return HTTP 200.
+    if res.get("is_health_alert") or event_type == "HEALTH_ALERT":
+        app.logger.warning(f"Cashfree HEALTH_ALERT webhook received: version={webhook_version}")
+        log_webhook_event(
+            event_type=event_type or "HEALTH_ALERT",
+            idempotency_key=idempotency_key,
+            webhook_version=webhook_version,
+            webhook_attempt=webhook_attempt,
+            event_time=event_time,
+            processing_status="processed",
+            payload_summary=res.get("raw_data") or {},
+            gateway=gw.gateway_id,
+        )
+        return jsonify({"status": "ok", "event": "HEALTH_ALERT"}), 200
+
+    # Idempotency check: skip duplicate webhook deliveries safely.
+    if idempotency_key and is_webhook_duplicate(idempotency_key):
+        app.logger.info(f"Duplicate webhook skipped: event={event_type} order={order_id} idem={idempotency_key}")
+        return jsonify({"status": "ok", "duplicate": True}), 200
+
+    summary = {
+        "event_type": event_type,
+        "order_id": order_id,
+        "cf_payment_id": payment_id,
+        "payment_status": res.get("payment_status"),
+        "order_amount_paise": res.get("order_amount_paise"),
+        "order_currency": res.get("order_currency"),
+        "payment_amount_paise": res.get("payment_amount_paise"),
+        "payment_currency": res.get("payment_currency"),
+        "payment_group": res.get("payment_group"),
+    }
+
+    if status == "OTHER" or not order_id:
+        log_webhook_event(
+            event_type=event_type or "OTHER",
+            order_id=order_id,
+            cf_payment_id=payment_id,
+            idempotency_key=idempotency_key,
+            webhook_version=webhook_version,
+            webhook_attempt=webhook_attempt,
+            event_time=event_time,
+            processing_status="ignored",
+            payload_summary=summary,
+            gateway=gw.gateway_id,
+        )
+        return jsonify({"status": "ok", "ignored": True}), 200
+
+    try:
+        donation = find_donation_by_order_id(order_id)
+
+        if status == "PAID":
             if not donation:
-                donation = insert_donation_record(build_webhook_donation_payload(order_id, res, gw))
-            if donation and donation.get("status") != "paid":
-                now_iso = datetime.now(timezone.utc).isoformat()
-                paid_fields = {
-                    "razorpay_payment_id": payment_id,
-                    "status": "paid",
-                    "payment_method": gw.gateway_name,
-                    "failure_reason": None,
-                    "paid_at": now_iso,
-                    "verified_at": now_iso,
-                    "updated_at": now_iso,
-                    "gateway_response": {
-                        "gateway": gw.gateway_id,
-                        "status": "PAID",
-                        "order_id": order_id,
-                        "payment_id": payment_id,
-                        "event_type": res.get("event_type") or "PAYMENT_SUCCESS",
-                    },
-                }
-                updated_rows = update_donation_record(order_id, paid_fields)
-                donation = updated_rows[0] if updated_rows else {**donation, **filter_donation_fields(paid_fields)}
+                app.logger.error(f"Webhook {event_type} received for missing donation order_id={order_id} cf_payment_id={payment_id}")
+                recovered_payload = build_webhook_donation_payload(order_id, res, gw)
+                recovered_payload["cf_order_id"] = order_id
+                if payment_id:
+                    recovered_payload["cf_payment_id"] = payment_id
+                donation = insert_donation_record(recovered_payload)
+                if not donation:
+                    log_webhook_event(
+                        event_type=event_type,
+                        order_id=order_id,
+                        cf_payment_id=payment_id,
+                        idempotency_key=idempotency_key,
+                        webhook_version=webhook_version,
+                        webhook_attempt=webhook_attempt,
+                        event_time=event_time,
+                        processing_status="error",
+                        processing_error=f"Donation record not found and recovery insert failed for order {order_id}",
+                        payload_summary=summary,
+                        gateway=gw.gateway_id,
+                    )
+                    return jsonify({"error": "Donation record synchronization failed"}), 500
+
+            # Always record/update the payment attempt history.
+            record_payment_attempt(
+                donation_id=donation["id"],
+                order_id=order_id,
+                cf_payment_id=payment_id,
+                payment_status=res.get("payment_status") or "SUCCESS",
+                payment_amount_paise=res.get("payment_amount_paise") or res.get("order_amount_paise"),
+                payment_currency=res.get("payment_currency") or res.get("order_currency") or "INR",
+                payment_method=f"{gw.gateway_name} ({res.get('payment_group')})" if res.get("payment_group") else gw.gateway_name,
+                payment_group=res.get("payment_group") or "",
+                payment_message=res.get("payment_message") or "",
+                bank_reference=res.get("bank_reference") or "",
+                payment_time=res.get("payment_time") or None,
+                gateway_response=summary,
+                gateway=gw.gateway_id,
+            )
+
+            # Verify exact order amount, payment amount, and INR currency (Decimal).
+            expected_amount = int(donation.get("amount") or 0)
+            expected_currency = str(donation.get("currency") or "").upper()
+            amounts_ok, amount_error = verify_exact_payment_amounts(
+                expected_amount,
+                expected_currency,
+                res.get("order_amount_paise"),
+                res.get("payment_amount_paise"),
+                res.get("order_currency"),
+                res.get("payment_currency"),
+            )
+            if not amounts_ok:
+                err_msg = f"Payment verification rejected on webhook: {amount_error}"
+                app.logger.error(f"SECURITY ALERT [{order_id}]: {err_msg}")
+                log_webhook_event(
+                    event_type=event_type,
+                    order_id=order_id,
+                    cf_payment_id=payment_id,
+                    donation_id=donation["id"],
+                    idempotency_key=idempotency_key,
+                    webhook_version=webhook_version,
+                    webhook_attempt=webhook_attempt,
+                    event_time=event_time,
+                    processing_status="error",
+                    processing_error=err_msg,
+                    payload_summary=summary,
+                    gateway=gw.gateway_id,
+                )
+                return jsonify({"error": amount_error, "code": "PAYMENT_MISMATCH"}), 400
+
+            now_iso = datetime.now(timezone.utc).isoformat()
+            pay_group = res.get("payment_group") or ""
+            method_label = f"{gw.gateway_name} ({pay_group})" if pay_group else gw.gateway_name
+            paid_fields = {
+                "razorpay_order_id": order_id,
+                "cf_order_id": order_id,
+                "razorpay_payment_id": payment_id or f"{gw.gateway_id}_{order_id}",
+                "cf_payment_id": payment_id or f"{gw.gateway_id}_{order_id}",
+                "status": "paid",
+                "payment_method": method_label,
+                "failure_reason": None,
+                "paid_at": res.get("payment_time") or now_iso,
+                "verified_at": now_iso,
+                "updated_at": now_iso,
+                "gateway_response": summary,
+            }
+            updated_rows = transition_donation_to_paid(donation["id"], paid_fields)
+            if updated_rows:
+                donation = updated_rows[0]
                 try:
                     apply_paid_donation_effects(donation)
                 except Exception as e:
                     app.logger.warning(f"Webhook side effects skipped: {e}")
-                send_donation_receipt_email_if_needed(donation)
-        except Exception as e:
-            app.logger.error(f"Webhook processing error: {e}")
-            return jsonify({"error": "Processing failed"}), 500
-    elif order_id and status in ("FAILED", "CANCELLED", "EXPIRED"):
-        try:
-            existing = supabase.table("donations").select("id").eq("razorpay_order_id", order_id).limit(1).execute()
-            if not existing.data:
-                failed_payload = build_webhook_donation_payload(order_id, res, gw)
-                failed_payload.update(donation_failure_fields(
-                    res.get("error") or res.get("event_type") or "Payment failed",
-                    payment_id=payment_id,
-                    status=status.lower(),
-                ))
-                insert_donation_record(failed_payload)
-        except Exception as e:
-            app.logger.warning(f"Webhook failed-donation record skipped: {e}")
-        record_donation_failure(
-            order_id,
-            res.get("error") or res.get("event_type") or "Payment failed",
-            payment_id=payment_id,
-            status=status.lower(),
+            else:
+                fresh_rows = []
+                try:
+                    fresh_rows = supabase.table("donations").select("*").eq("id", donation["id"]).limit(1).execute().data or []
+                except Exception:
+                    fresh_rows = []
+                fresh_donation = fresh_rows[0] if fresh_rows else None
+                if fresh_donation and str(fresh_donation.get("status") or "").lower() == "paid":
+                    donation = fresh_donation
+                    try:
+                        send_donation_receipt_email_if_needed(donation)
+                    except Exception as receipt_error:
+                        app.logger.warning(f"Webhook receipt retry skipped: {receipt_error}")
+                else:
+                    log_webhook_event(
+                        event_type=event_type,
+                        order_id=order_id,
+                        cf_payment_id=payment_id,
+                        donation_id=donation["id"],
+                        idempotency_key=idempotency_key,
+                        webhook_version=webhook_version,
+                        webhook_attempt=webhook_attempt,
+                        event_time=event_time,
+                        processing_status="error",
+                        processing_error="Database update to paid returned no rows.",
+                        payload_summary=summary,
+                        gateway=gw.gateway_id,
+                    )
+                    return jsonify({"error": "Failed to update donation status"}), 500
+
+            log_webhook_event(
+                event_type=event_type,
+                order_id=order_id,
+                cf_payment_id=payment_id,
+                donation_id=donation["id"],
+                idempotency_key=idempotency_key,
+                webhook_version=webhook_version,
+                webhook_attempt=webhook_attempt,
+                event_time=event_time,
+                processing_status="processed",
+                payload_summary=summary,
+                gateway=gw.gateway_id,
+            )
+            return jsonify({"status": "ok"}), 200
+
+        if status in ("FAILED", "CANCELLED", "EXPIRED", "ABANDONED"):
+            mapped_status = "abandoned" if status in ("ABANDONED", "CANCELLED", "EXPIRED") else "failed"
+            if donation:
+                record_payment_attempt(
+                    donation_id=donation["id"],
+                    order_id=order_id,
+                    cf_payment_id=payment_id,
+                    payment_status=res.get("payment_status") or status,
+                    payment_amount_paise=res.get("payment_amount_paise") or res.get("order_amount_paise"),
+                    payment_currency=res.get("payment_currency") or res.get("order_currency") or "INR",
+                    payment_method=f"{gw.gateway_name} ({res.get('payment_group')})" if res.get("payment_group") else gw.gateway_name,
+                    payment_group=res.get("payment_group") or "",
+                    payment_message=res.get("payment_message") or "",
+                    bank_reference=res.get("bank_reference") or "",
+                    payment_time=res.get("payment_time") or None,
+                    gateway_response=summary,
+                    gateway=gw.gateway_id,
+                )
+                # Never downgrade a verified paid donation because of a later failed attempt.
+                fail_reason = res.get("payment_message") or res.get("error") or event_type or "Payment failed"
+                fail_fields = donation_failure_fields(fail_reason, payment_id=payment_id, status=mapped_status)
+                if hasattr(db, "execute_sql"):
+                    update_donation_if_pending(donation["id"], fail_fields)
+                else:
+                    update_donation_by_id(donation["id"], fail_fields, only_pending=True)
+            else:
+                app.logger.warning(f"Webhook {event_type} for unknown order_id={order_id}")
+
+            log_webhook_event(
+                event_type=event_type,
+                order_id=order_id,
+                cf_payment_id=payment_id,
+                donation_id=donation["id"] if donation else None,
+                idempotency_key=idempotency_key,
+                webhook_version=webhook_version,
+                webhook_attempt=webhook_attempt,
+                event_time=event_time,
+                processing_status="processed" if donation else "ignored",
+                processing_error=None if donation else f"No donation found for order_id={order_id}",
+                payload_summary=summary,
+                gateway=gw.gateway_id,
+            )
+            return jsonify({"status": "ok"}), 200
+
+    except Exception as e:
+        app.logger.error(f"Webhook processing error for {event_type}/{order_id}: {e}")
+        log_webhook_event(
+            event_type=event_type,
+            order_id=order_id,
+            cf_payment_id=payment_id,
+            idempotency_key=idempotency_key,
+            webhook_version=webhook_version,
+            webhook_attempt=webhook_attempt,
+            event_time=event_time,
+            processing_status="error",
+            processing_error=str(e)[:500],
+            payload_summary=summary,
+            gateway=gw.gateway_id,
         )
+        # Return 500 so Cashfree retries transient DB/processing failures.
+        return jsonify({"error": "Processing failed"}), 500
 
     return jsonify({"status": "ok"}), 200
 
@@ -4048,12 +4826,44 @@ def generate_receipt_pdf(context):
     return buffer.getvalue()
 
 
+def claim_donation_receipt_email(donation_id):
+    """Atomically claim the single receipt email send for a paid donation."""
+    if donation_id is None or not hasattr(db, "execute_sql"):
+        return False
+    try:
+        rows = db.execute_sql(
+            "UPDATE public.donations SET receipt_emailed = TRUE, updated_at = NOW() "
+            "WHERE id = %s AND LOWER(COALESCE(status, '')) = 'paid' "
+            "AND COALESCE(receipt_emailed, FALSE) = FALSE RETURNING id",
+            (db_id(donation_id),),
+        )
+        return bool(rows)
+    except Exception as e:
+        app.logger.warning(f"Receipt email claim failed for donation {donation_id}: {e}")
+        return False
+
+
+def release_donation_receipt_email_claim(donation_id):
+    """Release a failed receipt claim so a later request can retry."""
+    if donation_id is None or not hasattr(db, "execute_sql"):
+        return
+    try:
+        db.execute_sql(
+            "UPDATE public.donations SET receipt_emailed = FALSE, updated_at = NOW() WHERE id = %s",
+            (db_id(donation_id),),
+        )
+    except Exception as e:
+        app.logger.warning(f"Receipt email claim release failed for donation {donation_id}: {e}")
+
+
 def send_donation_receipt_email_if_needed(donation, context=None):
     """Email a paid donation receipt once, with its official PDF attached."""
     if donation.get("status") != "paid" or donation.get("receipt_emailed") or not donation.get("email"):
         return False
+    donation_id = donation.get("id")
+    if not claim_donation_receipt_email(donation_id):
+        return False
     try:
-        donation_id = donation.get("id")
         created_at_raw = donation.get("created_at")
         if isinstance(created_at_raw, str):
             donation["created_at"] = datetime.fromisoformat(created_at_raw.replace("Z", "+00:00"))
@@ -4084,10 +4894,11 @@ def send_donation_receipt_email_if_needed(donation, context=None):
             )],
         )
         if sent:
-            supabase.table("donations").update({"receipt_emailed": True}).eq("id", donation_id).execute()
             return True
+        release_donation_receipt_email_claim(donation_id)
         app.logger.warning("Receipt email not sent for donation %s: %s", donation_id, error)
     except Exception:
+        release_donation_receipt_email_claim(donation_id)
         app.logger.exception("Receipt email failed for donation %s", donation.get("id"))
     return False
 
@@ -5007,7 +5818,7 @@ def dashboard():
     except Exception:
         approved_certificates_count = 0
 
-    paid_donations = [d for d in all_donations if d.get("status") == "paid"]
+    paid_donations = [d for d in all_donations if str(d.get("status") or "").lower() == "paid"]
     total_donated = sum((d.get("amount") or 0) for d in paid_donations) / 100
     donation_records_count = len(paid_donations)
 
@@ -5047,7 +5858,7 @@ def user_donations():
     except Exception as e:
         app.logger.warning(f"User donations lookup failed: {e}")
 
-    paid_donations = [d for d in donations if d.get("status") == "paid"]
+    paid_donations = [d for d in donations if str(d.get("status") or "").lower() == "paid"]
     total_donated = sum((d.get("amount") or 0) for d in paid_donations) / 100
 
     return render_template(
@@ -9108,13 +9919,23 @@ def admin_donation_status(donation_id):
         existing_response = supabase.table("donations").select("*").eq("id", donation_id).limit(1).execute()
         existing = (existing_response.data or [None])[0]
         was_paid = bool(existing and existing.get("status") == "paid")
-        response = supabase.table("donations").update({
-            "status": new_status,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }).eq("id", donation_id).execute()
-        donation = (response.data or [existing or {}])[0]
-        if new_status == "paid" and not was_paid:
-            apply_paid_donation_effects(donation)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        if new_status == "paid":
+            updated_rows = transition_donation_to_paid(donation_id, {"status": "paid", "updated_at": now_iso})
+            donation = (updated_rows or [existing or {}])[0]
+            if updated_rows and not was_paid:
+                apply_paid_donation_effects(donation)
+            elif updated_rows:
+                try:
+                    send_donation_receipt_email_if_needed(donation)
+                except Exception as receipt_error:
+                    app.logger.warning(f"Admin receipt retry skipped: {receipt_error}")
+        else:
+            response = supabase.table("donations").update({
+                "status": new_status,
+                "updated_at": now_iso,
+            }).eq("id", donation_id).execute()
+            donation = (response.data or [existing or {}])[0]
         if donation.get("user_id"):
             create_notification_for_user(
                 donation["user_id"],

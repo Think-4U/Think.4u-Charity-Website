@@ -36,9 +36,29 @@ import hmac
 import logging
 import secrets
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import httpx
 
 logger = logging.getLogger("think4u.payments")
+
+
+def _amount_to_paise(value):
+    """Convert a Cashfree rupee amount to exact integer paise using Decimal."""
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        number = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite() or number < 0:
+        return None
+    paise = number * Decimal("100")
+    if paise != paise.to_integral_value():
+        return None
+    return int(paise)
 
 
 class CashfreeGateway:
@@ -83,16 +103,28 @@ class CashfreeGateway:
             "Accept": "application/json"
         }
 
-    def create_order(self, amount_paise, currency="INR", donor_details=None, notes=None, return_url=None):
+    def create_order(
+        self,
+        amount_paise,
+        currency="INR",
+        donor_details=None,
+        notes=None,
+        return_url=None,
+        notify_url=None,
+        order_id=None,
+    ):
         if not self.is_configured():
             raise RuntimeError("Cashfree credentials (CASHFREE_APP_ID, CASHFREE_SECRET_KEY) are not configured.")
 
         donor = donor_details or {}
         order_amount = round(amount_paise / 100.0, 2)
-        
+
         timestamp_part = int(datetime.now(timezone.utc).timestamp())
-        random_part = secrets.token_hex(4).upper()
-        order_id = f"CF_{timestamp_part}_{random_part}"
+        if not order_id:
+            random_part = secrets.token_hex(4).upper()
+            order_id = f"CF_{timestamp_part}_{random_part}"
+        else:
+            order_id = "".join(c for c in str(order_id) if c.isalnum() or c in "_-")[:45]
 
         cust_id = str(donor.get("user_id") or secrets.token_hex(6))
         clean_cust_id = "".join(c for c in cust_id if c.isalnum() or c in "_-")[:40] or f"cust_{timestamp_part}"
@@ -113,6 +145,15 @@ class CashfreeGateway:
                 else:
                     formatted_return_url = "https://" + formatted_return_url[len("http://"):]
             order_meta["return_url"] = formatted_return_url
+
+        if notify_url:
+            formatted_notify_url = str(notify_url).strip()
+            if formatted_notify_url.startswith("http://"):
+                if "127.0.0.1" in formatted_notify_url or "localhost" in formatted_notify_url:
+                    formatted_notify_url = "https://think4u.org/payment-webhook"
+                else:
+                    formatted_notify_url = "https://" + formatted_notify_url[len("http://"):]
+            order_meta["notify_url"] = formatted_notify_url
 
         order_note = ""
         if notes and isinstance(notes, dict):
@@ -140,7 +181,7 @@ class CashfreeGateway:
                     headers=self._get_headers(),
                     json=payload
                 )
-            
+
             if resp.status_code not in (200, 201):
                 logger.error(f"Cashfree order creation error [{resp.status_code}]: {resp.text}")
                 raise RuntimeError(f"Cashfree order creation failed ({resp.status_code}): {resp.text}")
@@ -184,56 +225,128 @@ class CashfreeGateway:
 
             order_data = order_resp.json()
             order_status = (order_data.get("order_status") or "").upper()
-            order_amount = float(order_data.get("order_amount", 0.0))
-            amount_paise = int(round(order_amount * 100))
+            order_currency = str(order_data.get("order_currency") or "").upper()
+            amount_paise = _amount_to_paise(order_data.get("order_amount"))
+
+            payments_list = []
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    pay_resp = client.get(
+                        f"{self.base_url}/orders/{order_id}/payments",
+                        headers=self._get_headers()
+                    )
+                if pay_resp.status_code == 200:
+                    parsed_payments = pay_resp.json()
+                    if isinstance(parsed_payments, list):
+                        payments_list = parsed_payments
+            except Exception as ex:
+                logger.warning(f"Could not fetch Cashfree payments detail for {order_id}: {ex}")
 
             if order_status == "PAID":
-                payment_id = ""
-                pay_method = "Cashfree"
-                try:
-                    with httpx.Client(timeout=10.0) as client:
-                        pay_resp = client.get(
-                            f"{self.base_url}/orders/{order_id}/payments",
-                            headers=self._get_headers()
-                        )
-                    if pay_resp.status_code == 200:
-                        payments_list = pay_resp.json()
-                        for p in payments_list:
-                            if p.get("payment_status") == "SUCCESS":
-                                payment_id = str(p.get("cf_payment_id") or "")
-                                pay_method = p.get("payment_group") or "Cashfree"
-                                break
-                except Exception as ex:
-                    logger.warning(f"Could not fetch Cashfree payments detail for {order_id}: {ex}")
+                success_payment = None
+                for p in payments_list:
+                    if (p.get("payment_status") or "").upper() == "SUCCESS":
+                        success_payment = p
+                        break
+                if success_payment is None:
+                    return {
+                        "verified": False,
+                        "status": "PENDING",
+                        "order_id": order_id,
+                        "payment_id": "",
+                        "amount_paise": amount_paise,
+                        "order_currency": order_currency,
+                        "payment_amount_paise": None,
+                        "payment_currency": order_currency,
+                        "payment_method": "Cashfree",
+                        "payments": payments_list,
+                        "raw_response": order_data,
+                        "error": "Cashfree order is paid but no successful payment attempt was found.",
+                    }
+                payment_id = str(success_payment.get("cf_payment_id") or "")
+                if not payment_id:
+                    return {
+                        "verified": False,
+                        "status": "PENDING",
+                        "order_id": order_id,
+                        "payment_id": "",
+                        "amount_paise": amount_paise,
+                        "order_currency": order_currency,
+                        "payment_amount_paise": None,
+                        "payment_currency": order_currency,
+                        "payment_method": "Cashfree",
+                        "payments": payments_list,
+                        "raw_response": order_data,
+                        "error": "Successful Cashfree payment has no cf_payment_id.",
+                    }
+                payment_group = str(success_payment.get("payment_group") or "")
+                pay_method = payment_group or "Cashfree"
+                payment_amount_paise = _amount_to_paise(success_payment.get("payment_amount"))
+                payment_currency = str(success_payment.get("payment_currency") or "").upper()
+                payment_message = str(success_payment.get("payment_message") or "")
+                bank_reference = str(success_payment.get("bank_reference") or "")
+                payment_time = str(success_payment.get("payment_time") or "")
 
                 return {
                     "verified": True,
                     "status": "PAID",
                     "order_id": order_id,
-                    "payment_id": payment_id or f"cf_{order_id}",
+                    "payment_id": payment_id,
                     "amount_paise": amount_paise,
-                    "payment_method": f"Cashfree ({pay_method})",
+                    "order_currency": order_currency,
+                    "payment_amount_paise": payment_amount_paise,
+                    "payment_currency": payment_currency,
+                    "payment_method": f"Cashfree ({pay_method})" if pay_method and pay_method != "Cashfree" else "Cashfree",
+                    "payment_group": payment_group,
+                    "payment_message": payment_message,
+                    "bank_reference": bank_reference,
+                    "payment_time": payment_time,
+                    "payments": payments_list,
                     "raw_response": order_data,
                     "error": None
                 }
-            else:
-                return {
-                    "verified": False,
-                    "status": order_status or "FAILED",
-                    "order_id": order_id,
-                    "payment_id": "",
-                    "amount_paise": amount_paise,
-                    "payment_method": "Cashfree",
-                    "raw_response": order_data,
-                    "error": f"Order status is {order_status}"
-                }
+
+            latest_payment_id = ""
+            if payments_list:
+                latest_payment_id = str(payments_list[0].get("cf_payment_id") or "")
+            mapped_status = order_status or "FAILED"
+            if order_status == "ACTIVE":
+                mapped_status = "PENDING"
+            elif order_status in ("EXPIRED", "TERMINATED"):
+                mapped_status = "ABANDONED"
+
+            return {
+                "verified": False,
+                "status": mapped_status,
+                "order_id": order_id,
+                "payment_id": latest_payment_id,
+                "amount_paise": amount_paise,
+                "order_currency": order_currency,
+                "payment_method": "Cashfree",
+                "payments": payments_list,
+                "raw_response": order_data,
+                "error": f"Order status is {order_status}"
+            }
         except Exception as e:
             logger.error(f"Cashfree verification exception: {e}")
             return {"verified": False, "error": str(e)}
 
+    @staticmethod
+    def _get_header_ci(headers, target_name):
+        if not headers:
+            return None
+        target = target_name.lower()
+        for k, v in headers.items():
+            if str(k).lower() == target:
+                return v
+        return None
+
     def verify_webhook(self, headers, raw_body):
-        signature = headers.get("x-webhook-signature") or headers.get("X-Webhook-Signature")
-        timestamp = headers.get("x-webhook-timestamp") or headers.get("X-Webhook-Timestamp")
+        signature = self._get_header_ci(headers, "x-webhook-signature")
+        timestamp = self._get_header_ci(headers, "x-webhook-timestamp")
+        webhook_version = self._get_header_ci(headers, "x-webhook-version") or ""
+        webhook_attempt_raw = self._get_header_ci(headers, "x-webhook-attempt")
+        idempotency_key = self._get_header_ci(headers, "x-idempotency-key") or ""
 
         if not self.secret_key:
             return {"verified": False, "error": "CASHFREE_SECRET_KEY not set"}
@@ -241,31 +354,98 @@ class CashfreeGateway:
             return {"verified": False, "error": "Missing signature or timestamp headers"}
 
         try:
-            data_to_sign = timestamp.encode("utf-8") + raw_body
+            # Verify signature on the EXACT raw request body bytes
+            data_to_sign = str(timestamp).encode("utf-8") + raw_body
             computed = base64.b64encode(
                 hmac.new(self.secret_key.encode("utf-8"), data_to_sign, hashlib.sha256).digest()
             ).decode("utf-8")
 
-            if not hmac.compare_digest(computed, signature):
+            if not hmac.compare_digest(computed, str(signature)):
                 return {"verified": False, "error": "Invalid webhook signature"}
 
             import json
             data = json.loads(raw_body.decode("utf-8"))
-            order_data = data.get("data", {}).get("order", {})
-            payment_data = data.get("data", {}).get("payment", {})
-            event_type = data.get("type", "")
+            event_type = str(data.get("type") or data.get("event_type") or "").upper()
+            event_time = str(data.get("event_time") or "")
+            webhook_attempt = None
+            try:
+                if webhook_attempt_raw is not None and str(webhook_attempt_raw).strip() != "":
+                    webhook_attempt = int(str(webhook_attempt_raw).strip())
+            except ValueError:
+                webhook_attempt = None
 
-            order_id = order_data.get("order_id", "")
-            payment_id = str(payment_data.get("cf_payment_id", ""))
-            payment_status = (payment_data.get("payment_status") or "").upper()
+            # Handle HEALTH_ALERT and non-payment incident alerts separately
+            if event_type == "HEALTH_ALERT":
+                return {
+                    "verified": True,
+                    "is_health_alert": True,
+                    "order_id": "",
+                    "payment_id": "",
+                    "status": "INFO",
+                    "event_type": event_type,
+                    "event_time": event_time,
+                    "webhook_version": webhook_version,
+                    "webhook_attempt": webhook_attempt,
+                    "idempotency_key": idempotency_key,
+                    "raw_data": data,
+                    "error": None,
+                }
 
-            is_paid = payment_status == "SUCCESS" or event_type == "PAYMENT_SUCCESS_WEBHOOK"
+            payload_data = data.get("data") or {}
+            order_data = payload_data.get("order") or {}
+            payment_data = payload_data.get("payment") or {}
+
+            order_id = str(order_data.get("order_id") or "")
+            payment_id = str(payment_data.get("cf_payment_id") or "")
+            payment_status = str(payment_data.get("payment_status") or "").upper()
+
+            order_amount_paise = _amount_to_paise(order_data.get("order_amount"))
+            order_currency = str(order_data.get("order_currency") or "").upper()
+            payment_amount_paise = _amount_to_paise(payment_data.get("payment_amount"))
+            payment_currency = str(payment_data.get("payment_currency") or "").upper()
+
+            if event_type == "PAYMENT_SUCCESS_WEBHOOK":
+                mapped_status = "PAID"
+            elif event_type == "PAYMENT_CHARGES_WEBHOOK":
+                # Cashfree emits PAYMENT_CHARGES_WEBHOOK after a successful payment.
+                # Only treat as FAILED if Cashfree explicitly reports a failure status.
+                if payment_status in ("", "SUCCESS", "CHARGED"):
+                    mapped_status = "PAID"
+                elif payment_status == "USER_DROPPED":
+                    mapped_status = "ABANDONED"
+                else:
+                    mapped_status = "FAILED"
+            elif event_type == "PAYMENT_USER_DROPPED_WEBHOOK" or payment_status == "USER_DROPPED":
+                mapped_status = "ABANDONED"
+            elif event_type == "PAYMENT_FAILED_WEBHOOK" or payment_status == "FAILED":
+                mapped_status = "FAILED"
+            elif payment_status == "SUCCESS":
+                mapped_status = "PAID"
+            elif not order_id:
+                mapped_status = "OTHER"
+            else:
+                mapped_status = "OTHER"
+
             return {
                 "verified": True,
+                "is_health_alert": False,
                 "order_id": order_id,
                 "payment_id": payment_id,
-                "status": "PAID" if is_paid else "FAILED",
+                "payment_status": payment_status,
+                "status": mapped_status,
                 "event_type": event_type,
+                "event_time": event_time,
+                "webhook_version": webhook_version,
+                "webhook_attempt": webhook_attempt,
+                "idempotency_key": idempotency_key,
+                "order_amount_paise": order_amount_paise,
+                "order_currency": order_currency,
+                "payment_amount_paise": payment_amount_paise,
+                "payment_currency": payment_currency,
+                "payment_group": str(payment_data.get("payment_group") or ""),
+                "payment_message": str(payment_data.get("payment_message") or ""),
+                "bank_reference": str(payment_data.get("bank_reference") or ""),
+                "payment_time": str(payment_data.get("payment_time") or ""),
                 "raw_data": data,
                 "error": None
             }

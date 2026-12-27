@@ -47,8 +47,12 @@
           </div>
           <div>
             <label for="donor_email" class="block text-sm font-semibold text-slate-700 mb-2">Email</label>
-            <input id="donor_email" type="email" required value="{{ donor_email or '' }}" {% if current_user.is_authenticated %}readonly{% endif %}
-              class="w-full p-3 rounded-lg border-2 border-stone-200 {% if current_user.is_authenticated %}bg-slate-100{% endif %} focus:outline-none focus:border-amber-700">
+            <input id="donor_email" type="email" required value="{{ donor_email or '' }}"
+              placeholder="Enter your email address"
+              class="w-full p-3 rounded-lg border-2 border-stone-200 focus:outline-none focus:border-amber-700">
+            {% if account_email %}
+            <p class="text-xs text-slate-500 mt-1">Signed in as <strong>{{ account_email }}</strong>.</p>
+            {% endif %}
           </div>
           <div>
             <label for="donor_phone" class="block text-sm font-semibold text-slate-700 mb-2">Phone Number</label>
@@ -109,6 +113,25 @@
           <div class="mt-3 flex items-center justify-between">
             <p id="otp-panel-desc" class="text-sm text-amber-800">Enter the 6-digit code to complete verification.</p>
             <button id="resendOtpBtn" type="button" class="text-sm font-bold text-amber-900 hover:underline hidden disabled:opacity-50 disabled:no-underline">Resend OTP</button>
+          </div>
+        </div>
+
+        <div id="email-mismatch-box" class="hidden mb-5 rounded-xl border-2 border-amber-400 bg-amber-50 p-4">
+          <p class="font-bold text-amber-900 mb-1">Donation email does not match your account</p>
+          <p id="email-mismatch-text" class="text-sm text-amber-800 mb-3"></p>
+          <div class="flex flex-wrap gap-2">
+            <a id="mismatch-signup-link" href="{{ url_for('signup', next=url_for('donate')) }}"
+              class="inline-flex items-center px-4 py-2 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-sm font-bold transition">
+              Sign up with this email
+            </a>
+            <a id="mismatch-login-link" href="{{ url_for('login', next=url_for('donate')) }}"
+              class="inline-flex items-center px-4 py-2 rounded-lg border border-amber-700 text-amber-900 bg-white hover:bg-amber-100 text-sm font-bold transition">
+              Log in with another account
+            </a>
+            <button id="use-account-email-btn" type="button"
+              class="inline-flex items-center px-4 py-2 rounded-lg border border-stone-300 text-slate-700 bg-white hover:bg-stone-100 text-sm font-semibold transition">
+              Use my account email
+            </button>
           </div>
         </div>
 
@@ -190,11 +213,84 @@
 <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
 <script>
   const AUTHENTICATED = JSON.parse('{{ "true" if current_user.is_authenticated else "false" }}');
+  const ACCOUNT_EMAIL = {{ (account_email or '')|tojson }}.trim().toLowerCase();
+  const DONATION_DRAFT_KEY = "think4u_pending_donation_draft";
   let donationVerified = JSON.parse('{{ "true" if is_donation_verified else "false" }}');
   let reusableOrder = null;
   let lastOrderId = "";
   const RETRY_WINDOW_MINUTES = Math.max(1, Number('{{ payment_retry_window_minutes|default(15)|int }}'));
   const ORDER_RETRY_WINDOW_MS = RETRY_WINDOW_MINUTES * 60 * 1000;
+
+  const emailMismatchBox = document.getElementById("email-mismatch-box");
+  const emailMismatchText = document.getElementById("email-mismatch-text");
+  const mismatchSignupLink = document.getElementById("mismatch-signup-link");
+  const mismatchLoginLink = document.getElementById("mismatch-login-link");
+  const useAccountEmailBtn = document.getElementById("use-account-email-btn");
+
+  function saveDonationDraft(data) {
+    try {
+      sessionStorage.setItem(DONATION_DRAFT_KEY, JSON.stringify({
+        name: data.name || "",
+        email: data.email || "",
+        phone: data.phone || "",
+        address: data.address || "",
+        amount: data.amount ? (data.amount / 100) : "",
+        purpose_type: data.purpose_type || "self",
+        purpose_id: data.purpose_id || "",
+        purpose_label: data.purpose_label || "Self donation",
+      }));
+    } catch (_) {}
+  }
+
+  function clearDonationDraft() {
+    try { sessionStorage.removeItem(DONATION_DRAFT_KEY); } catch (_) {}
+  }
+
+  function showEmailMismatch(enteredEmail, signupUrl, loginUrl, customMessage) {
+    const safeSignup = signupUrl || `{{ url_for('signup', next=url_for('donate')) }}&email=${encodeURIComponent(enteredEmail)}`;
+    const safeLogin = loginUrl || `{{ url_for('login', next=url_for('donate')) }}`;
+    if (emailMismatchText) {
+      emailMismatchText.textContent = customMessage || (
+        `You entered ${enteredEmail}, which is different from your logged-in account email (${ACCOUNT_EMAIL}). ` +
+        `Please sign up with ${enteredEmail} before continuing. Your entered donation details are preserved.`
+      );
+    }
+    if (mismatchSignupLink) mismatchSignupLink.href = safeSignup;
+    if (mismatchLoginLink) mismatchLoginLink.href = safeLogin;
+    if (emailMismatchBox) {
+      emailMismatchBox.classList.remove("hidden");
+      emailMismatchBox.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function hideEmailMismatch() {
+    if (emailMismatchBox) emailMismatchBox.classList.add("hidden");
+  }
+
+  if (useAccountEmailBtn) {
+    useAccountEmailBtn.addEventListener("click", () => {
+      if (ACCOUNT_EMAIL && emailInput) {
+        emailInput.value = ACCOUNT_EMAIL;
+      }
+      hideEmailMismatch();
+    });
+  }
+
+  // Restore draft details preserved across signup/login if form fields are blank
+  document.addEventListener("DOMContentLoaded", () => {
+    try {
+      const raw = sessionStorage.getItem(DONATION_DRAFT_KEY);
+      if (!raw) return;
+      const draft = JSON.parse(raw);
+      if (draft.name && !nameInput.value.trim()) nameInput.value = draft.name;
+      if (draft.phone && !phoneInput.value.trim()) phoneInput.value = draft.phone;
+      if (draft.address && !addressInput.value.trim()) addressInput.value = draft.address;
+      if (draft.amount && !amountInput.value.trim()) amountInput.value = draft.amount;
+      if (draft.email && ACCOUNT_EMAIL && draft.email.trim().toLowerCase() === ACCOUNT_EMAIL) {
+        emailInput.value = draft.email;
+      }
+    } catch (_) {}
+  });
 
   const payBtn = document.getElementById("payBtn");
   const verifyOtpBtn = document.getElementById("verifyOtpBtn");
@@ -286,7 +382,12 @@
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Request failed.");
+    if (!res.ok) {
+      const err = new Error(data.error || "Request failed.");
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
     return data;
   }
 
@@ -428,6 +529,19 @@
       await window.showUiAlert(validationError, "warning", "Missing Details");
       return;
     }
+
+    // Check email match before initiating any order or Cashfree checkout
+    const enteredEmail = (data.email || "").trim().toLowerCase();
+    if (AUTHENTICATED && ACCOUNT_EMAIL && enteredEmail && enteredEmail !== ACCOUNT_EMAIL) {
+      saveDonationDraft(data);
+      const signupUrl = `{{ url_for('signup', next=url_for('donate')) }}&email=${encodeURIComponent(enteredEmail)}`;
+      const loginUrl = `{{ url_for('login', next=url_for('donate')) }}`;
+      showEmailMismatch(enteredEmail, signupUrl, loginUrl);
+      setStatus("warning", "Email mismatch", "Please sign up or log in using the email you entered before continuing.");
+      return;
+    }
+    hideEmailMismatch();
+
     if (!navigator.onLine) {
       setStatus("warning", "You are offline", "Reconnect to the internet and try again.");
       return;
@@ -437,14 +551,15 @@
       const verified = await ensureVerified(data);
       if (!verified) return;
 
-      setButtonState(true, "Creating secure order...");
-      setStatus("loading", "Creating order", "Preparing secure payment...");
+      setButtonState(true, "Saving donation & creating order...");
+      setStatus("loading", "Saving donation", "Recording your donation details before opening checkout...");
 
       let order = null;
       if (isReusableOrderValid() && reusableOrder.amount === data.amount && reusableOrder.gateway === data.gateway) {
         order = reusableOrder;
       } else {
         order = await createOrder(data);
+        clearDonationDraft();
         lastOrderId = order.id || order.order_id;
         reusableOrder = { ...order, expiresAt: Date.now() + ORDER_RETRY_WINDOW_MS };
       }
@@ -488,6 +603,18 @@
       await window.showUiAlert("This payment method is not available. Please choose Cashfree or QR / Bank Transfer.", "error", "Payment Unavailable");
       setButtonState(false, AUTHENTICATED ? "Proceed to Payment" : "Verify & Proceed to Payment");
     } catch (err) {
+      if (err && err.data && err.data.code === "EMAIL_MISMATCH") {
+        saveDonationDraft(data);
+        showEmailMismatch(
+          err.data.entered_email || data.email,
+          err.data.signup_url,
+          err.data.login_url,
+          err.message
+        );
+        setStatus("warning", "Email mismatch", "Please sign up or log in with the entered email to continue.");
+        setButtonState(false, AUTHENTICATED ? "Proceed to Payment" : "Verify & Proceed to Payment");
+        return;
+      }
       if (window.turnstile) {
         window.turnstile.reset();
       }

@@ -2087,6 +2087,32 @@ def amount_to_paise(value):
     return int(paise)
 
 
+def format_inr_amount(amount_paise):
+    """Format integer paise as rupees with Indian grouping and two decimals."""
+    number = _as_decimal(amount_paise)
+    if number is None:
+        number = Decimal("0")
+    rupees = (number / Decimal("100")).quantize(Decimal("0.01"))
+    sign = "-" if rupees < 0 else ""
+    whole, fraction = f"{abs(rupees):.2f}".split(".")
+    if len(whole) > 3:
+        last_three = whole[-3:]
+        rest = whole[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.insert(0, rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.insert(0, rest)
+        whole = ",".join(groups + [last_three])
+    return f"{sign}{whole}.{fraction}"
+
+
+def format_inr_currency(amount_paise):
+    """Format paise as an Indian rupee display string with two decimals."""
+    return f"₹{format_inr_amount(amount_paise)}"
+
+
 def verify_exact_payment_amounts(
     expected_amount_paise,
     expected_currency,
@@ -4527,6 +4553,7 @@ def donation_receipt(donation_id):
         context = {
             "donation": donation,
             "amount": donation.get("amount", 0),
+            "display_amount": format_inr_currency(donation.get("amount", 0)),
             "payment_method": donation.get("payment_method", "Online"),
             "qr_code": qr_code,
             "receipt_url": receipt_url,
@@ -4573,6 +4600,7 @@ def download_donation_receipt_pdf(donation_id):
         pdf = generate_receipt_pdf({
             "donation": donation,
             "amount": donation.get("amount", 0),
+            "display_amount": format_inr_currency(donation.get("amount", 0)),
             "payment_method": donation.get("payment_method", "Online"),
             "qr_code": generate_qr(receipt_url),
             "receipt_url": receipt_url,
@@ -4611,7 +4639,8 @@ def generate_receipt_pdf(context):
     ink = colors.HexColor("#17252B")
     muted = colors.HexColor("#62747C")
     left, right = 38, page_width - 38
-    amount = float(context.get("amount") or 0) / 100
+    amount_paise = context.get("amount") or 0
+    formatted_amount = format_inr_amount(amount_paise)
     receipt_number = str(donation.get("donation_ref") or f"T4U-{donation.get('id')}")
     reference = str(donation.get("razorpay_payment_id") or donation.get("payment_id") or "Payment verified")
 
@@ -4745,10 +4774,10 @@ def generate_receipt_pdf(context):
     draw_wrapped(donation.get("address") or "Address not provided", donor_x, donor_y - 5, column_width - 26, 8, 10, muted, 3)
     pdf.setFillColor(navy)
     pdf.setFont("Helvetica-Bold", 18)
-    pdf.drawString(details_x, y - 53, f"Rs {amount:,.2f}")
+    pdf.drawString(details_x, y - 53, f"Rs {formatted_amount}")
     pdf.setFont("Helvetica", 8)
     pdf.setFillColor(muted)
-    pdf.drawString(details_x, y - 70, f"{amount_to_words(int(amount))} Rupees Only")
+    pdf.drawString(details_x, y - 70, amount_to_inr_words(amount_paise))
     pdf.setFillColor(ink)
     pdf.setFont("Helvetica-Bold", 8)
     pdf.drawString(details_x, y - 93, "Purpose / For")
@@ -4874,18 +4903,21 @@ def send_donation_receipt_email_if_needed(donation, context=None):
         if isinstance(created_at_raw, str):
             donation["created_at"] = datetime.fromisoformat(created_at_raw.replace("Z", "+00:00"))
         receipt_url = url_for("donation_receipt", donation_id=donation_id, _external=True)
+        donation_amount = donation.get("amount", 0)
         context = context or {
             "donation": donation,
-            "amount": donation.get("amount", 0),
+            "amount": donation_amount,
+            "display_amount": format_inr_currency(donation_amount),
             "payment_method": donation.get("payment_method", "Online"),
             "qr_code": generate_qr(receipt_url),
             "receipt_url": receipt_url,
         }
         context.setdefault("receipt_url", receipt_url)
+        context.setdefault("display_amount", format_inr_currency(donation_amount))
         email_html = render_template(
             "emails/donation_receipt_email.html",
             donation=donation,
-            amount=donation.get("amount", 0),
+            display_amount=context["display_amount"],
             receipt_url=receipt_url,
         )
         receipt_number = donation.get("donation_ref") or f"T4U-{donation_id}"
@@ -11222,6 +11254,15 @@ def generate_qr(data):
 
 def amount_to_words(amount):
     return num2words(amount, lang='en_IN').replace('-', ' ').title()
+
+
+def amount_to_inr_words(amount_paise):
+    """Spell an integer paise amount as rupees and paise."""
+    paise = int(Decimal(str(amount_paise or 0)))
+    rupees, paise_part = divmod(abs(paise), 100)
+    if paise_part:
+        return f"{amount_to_words(rupees)} Rupees And {amount_to_words(paise_part)} Paise Only"
+    return f"{amount_to_words(rupees)} Rupees Only"
 
 # ===================================
 # RUN APP

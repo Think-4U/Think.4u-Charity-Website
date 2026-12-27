@@ -1037,6 +1037,101 @@ class GatewayWebhookTests(unittest.TestCase):
                     os.environ[key] = value
 
 
+class ReceiptAmountFormattingTests(unittest.TestCase):
+    def setUp(self):
+        app_module._TABLE_COLUMNS_CACHE.clear()
+        self._orig_db = app_module.db
+        self._orig_supabase = app_module.supabase
+        self.fake = FakeDB()
+        app_module.db = self.fake
+        app_module.supabase = self.fake
+        self.donation = {
+            "id": 4,
+            "user_id": 1,
+            "name": "Test Donor",
+            "email": "donor@example.com",
+            "phone": "9876543210",
+            "address": "Hyderabad",
+            "amount": 100,
+            "currency": "INR",
+            "donation_ref": "T4U-TEST-000004",
+            "purpose_label": "Self donation",
+            "payment_method": "UPI",
+            "razorpay_payment_id": "pay_1",
+            "status": "paid",
+            "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+        }
+
+    def tearDown(self):
+        app_module.db = self._orig_db
+        app_module.supabase = self._orig_supabase
+        app_module._TABLE_COLUMNS_CACHE.clear()
+
+    def test_paise_amounts_display_as_rupees(self):
+        cases = (
+            (100, "₹1.00", "1.00"),
+            (150, "₹1.50", "1.50"),
+            (10000, "₹100.00", "100.00"),
+            (12345600, "₹1,23,456.00", "1,23,456.00"),
+        )
+        for paise, currency_text, bare_text in cases:
+            with self.subTest(paise=paise):
+                self.assertEqual(app_module.format_inr_amount(paise), bare_text)
+                self.assertEqual(app_module.format_inr_currency(paise), currency_text)
+
+    def test_html_and_email_receipts_show_converted_amount(self):
+        for paise, expected in ((100, "₹1.00"), (150, "₹1.50"), (10000, "₹100.00")):
+            with self.subTest(paise=paise):
+                donation = dict(self.donation, amount=paise)
+                display_amount = app_module.format_inr_currency(paise)
+                with app_module.app.test_request_context("/"):
+                    email_html = app_module.render_template(
+                        "emails/donation_receipt_email.html",
+                        donation=donation,
+                        display_amount=display_amount,
+                        receipt_url="https://think4u.org/donation-receipt/4",
+                    )
+                    receipt_html = app_module.render_template(
+                        "emails/donation_receipt.html",
+                        donation=donation,
+                        amount=paise,
+                        display_amount=display_amount,
+                        payment_method="UPI",
+                        qr_code="",
+                        receipt_url="https://think4u.org/donation-receipt/4",
+                    )
+                self.assertIn(expected, email_html)
+                self.assertIn(expected, receipt_html)
+                if paise == 100:
+                    self.assertNotIn("₹100.00", email_html)
+                    self.assertNotIn("₹100.00", receipt_html)
+
+    def test_pdf_receipt_uses_raw_paise_once(self):
+        original_format = app_module.format_inr_amount
+        seen = []
+
+        def recording_format(value):
+            seen.append(value)
+            return original_format(value)
+
+        app_module.format_inr_amount = recording_format
+        try:
+            pdf = app_module.generate_receipt_pdf({
+                "donation": self.donation,
+                "amount": 100,
+                "display_amount": "₹1.00",
+                "payment_method": "UPI",
+                "qr_code": None,
+                "receipt_url": "https://think4u.org/donation-receipt/4",
+            })
+        finally:
+            app_module.format_inr_amount = original_format
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertIn(100, seen)
+        self.assertEqual(original_format(100), "1.00")
+        self.assertEqual(app_module.amount_to_inr_words(150), "One Rupees And Fifty Paise Only")
+
+
 if __name__ == "__main__":
     # Safety guard: never let this test file connect to a real database.
     if app_module.DB_ENABLED:

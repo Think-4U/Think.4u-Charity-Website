@@ -117,7 +117,7 @@
           <div>
             <span class="text-[10px] font-extrabold uppercase tracking-widest text-emerald-800">Total Contribution Received</span>
             <div class="text-2xl sm:text-3xl font-black text-slate-900 mt-0.5">
-              ₹ {{ "%.2f"|format(amount/100) if amount >= 1000 else "%.2f"|format(amount) }}
+              {{ display_amount }}
             </div>
             <p class="text-[11px] font-medium text-emerald-700 mt-0.5">
               Indian Rupees (INR) • Received with sincere gratitude

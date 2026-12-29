@@ -254,7 +254,7 @@
         }
         .btn-header {
             background:var(--charity-gold);
-            color:white;
+            color:#ffffff !important;
             padding:0.75rem 1.5rem;
             border:none;
             border-radius:4px;
@@ -263,7 +263,38 @@
             transition:background 0.3s;
             text-shadow:0 1px 1px rgba(0,0,0,0.2);
         }
-        .btn-header:hover { background:var(--charity-gold-hover); }
+        .btn-header:hover { background:var(--charity-gold-hover); color:#ffffff !important; }
+
+        /* ========== UNIFORM BUTTON CONTRAST ========== */
+        /* Solid theme button: any text colour on it stays white */
+        [class*="bg-[#d58d4b]"] {
+            color: #ffffff !important;
+            text-shadow: 0 1px 1px rgba(0,0,0,0.12);
+        }
+        [class*="bg-[#d58d4b]"]:hover,
+        [class*="hover:bg-[#c97835]"]:hover,
+        [class*="hover:bg-[#b86725]"]:hover {
+            color: #ffffff !important;
+        }
+        /* Light/transparent theme button: text and icons stay white on dark or coloured backgrounds */
+        [class*="bg-white/10"],
+        [class*="bg-white/15"],
+        [class*="hover:bg-white/20"]:hover,
+        [class*="hover:bg-white/25"]:hover {
+            color: #ffffff !important;
+        }
+        /* Dark theme button: text stays white */
+        [class*="bg-[#24120b]"],
+        [class*="hover:bg-[#38180e]"]:hover {
+            color: #ffffff !important;
+        }
+        /* Button icons follow the button text colour */
+        a[class*="bg-"] svg,
+        button[class*="bg-"] svg,
+        a[class*="bg-"] i,
+        button[class*="bg-"] i {
+            color: inherit;
+        }
         /* FOOTER */
         footer {
             background:var(--charity-dark);
